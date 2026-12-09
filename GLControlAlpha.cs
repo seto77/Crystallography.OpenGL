@@ -49,6 +49,11 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     /// <summary>OpenGLを無効にするか。 Versionチェックが出来ないときなどに、Trueになる。</summary>
     public static bool DisablingOpenGL { get; set; }
 
+    /// <summary>261209Cl 追加 (ReciPro issue #75): 最初に GLControlAlpha に触れる前に AppContext.SetSwitch(DisableOpenGLSwitch, true) としておくと、
+    /// 静的初期化は GL のコンテキストを作って版を調べることをせず、DisablingOpenGL = true にする (環境変数 CRYSTALLOGRAPHY_DISABLE_OPENGL=1 と同じ)。
+    /// const なので、参照しても静的初期化は走らない。環境変数と違い子プロセス (言語切替の再起動など) へは引き継がれない</summary>
+    public const string DisableOpenGLSwitch = "Crystallography.OpenGL.Disable";
+
     /// <summary>動作しているOpenGLのバージョン (3桁整数, 430など)</summary>
     public static int Version { get; }
 
@@ -642,7 +647,9 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         // 静的初期化ごと永久ブロックする (ReciPro attach-arm64-experimental.yml run 27384362544 で実証)。
         // 環境変数で WMI/GL 判定を丸ごとスキップし、既存の OpenGL 無効フォールバック (issues #48 #55 と
         // 同じ DisablingOpenGL=true 経路) へ直行する。通常環境では完全 no-op
-        if (Environment.GetEnvironmentVariable("CRYSTALLOGRAPHY_DISABLE_OPENGL") == "1")
+        //if (Environment.GetEnvironmentVariable("CRYSTALLOGRAPHY_DISABLE_OPENGL") == "1") // 261209Cl 変更前
+        if (Environment.GetEnvironmentVariable("CRYSTALLOGRAPHY_DISABLE_OPENGL") == "1"
+            || (AppContext.TryGetSwitch(DisableOpenGLSwitch, out var disabledByHost) && disabledByHost)) // 261209Cl 変更: ホストの設定 (ReciPro のメニュー「全ての OpenGL を無効化」など) でも判定ごと飛ばす
         {
             DisablingOpenGL = true;
             return;

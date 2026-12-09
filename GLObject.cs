@@ -1851,7 +1851,10 @@ public class TextObject : GLObject
 
     public TextObject(string text, float fontSize, in V3d position, double popout, bool whiteEdge, Material mat, GLControlAlpha glControl, int program=-1) : base(mat, DrawingMode.Text)
     {
-        if (GLControlAlpha.DisableTextRendering || text==null) return;
+        //if (GLControlAlpha.DisableTextRendering || text==null) return; // 261209Cl 変更前
+        // 261209Cl 変更 (ReciPro issue #75): GL が無効のときも作らない。GL の関数が読み込まれていないので GL.GenTexture() が例外になり、
+        //  ReciPro の回折シミュレータで 3D 表示を出すと "You need to initialize the OpenGL binding first" の窓が出ていた
+        if (GLControlAlpha.DisablingOpenGL || GLControlAlpha.DisableTextRendering || text == null) return;
         text = text.Trim();
 
         if (text != "" && fontSize > 0) // (260319Ch) 空文字列ではテクスチャ生成に進まない
