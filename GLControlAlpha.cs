@@ -101,6 +101,8 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     private readonly uint[] ddpDepthTextures = [0, 0];
     private uint ddpFrontBlenderTexture = 0, ddpBackBlenderTexture = 0;
     private int ddpQuery = 0;
+    /// <summary>261209Cl 追加 (ReciPro issue #75): MaxWidth・MaxHeight・NodeCoefficient で大きさが決まる PPLL・DDP の資源を、次の Render で (作り直して) 作る</summary>
+    private bool sizedResourcesStale = true;
 
     private Clip Clip = null;
     private readonly List<GLObject> glObjects = [];
@@ -200,24 +202,29 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     // could support higher resolutions, but this is reasonable for
     // this application
 
-    /// <summary>画像の最大幅 (PPLLのパラメータ)</summary>
+    /// <summary>画像の最大幅 (PPLL・DDPのパラメータ). 261209Cl: 変えると次の Render で PPLL・DDP の資源を作り直す</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] //260405Cl 追加
     [Category("Rendering properties")]
-    public int MaxWidth { get; set; } = 2560;
+    //public int MaxWidth { get; set; } = 2560; // 261209Cl 変更前
+    public int MaxWidth { get; set { if (field != value) { field = value; sizedResourcesStale = true; } } } = 2560; // 261209Cl 変更
 
-    /// <summary>画像の最大高さ (PPLLのパラメータ)</summary>
+    /// <summary>画像の最大高さ (PPLL・DDPのパラメータ). 261209Cl: 変えると次の Render で PPLL・DDP の資源を作り直す</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] //260405Cl 追加
     [Category("Rendering properties")]
-    public int MaxHeight { get; set; } = 1440;
+    //public int MaxHeight { get; set; } = 1440; // 261209Cl 変更前
+    public int MaxHeight { get; set { if (field != value) { field = value; sizedResourcesStale = true; } } } = 1440; // 261209Cl 変更
 
     /// <summary>
     /// PPLL時の最大ノード数を決める係数. NodeCoefficient * MaxWidth * MaxHeight * 24 bytes　(=5*float+ 1*uint)  分のメモリーが確保される
     /// ここの数値をどれくらい大きくするか。オリジナルでは20にしていたが。。。
-    /// この値を変更しても、SetShader()は実行されない (その後FragShaderを変更する必要あり)。
+    /// この値を変更しても、SetShader()は実行されない (その後FragShaderを変更する必要あり)。 (261209Cl: 下の行に改めた)
+    /// 261209Cl: 資源は最初の Render で作るので、オブジェクト初期化子で与えた値が効く。後から変えても次の Render で作り直す。
+    /// ただし処理系の SSBO の上限 (GL_MAX_SHADER_STORAGE_BLOCK_SIZE) を超える分は確保しない (あふれた断片は描かれない)
     /// </summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] //260405Cl 追加
     [Category("Rendering properties")]
-    public int NodeCoefficient { get; set; } = 10;
+    //public int NodeCoefficient { get; set; } = 10; // 261209Cl 変更前
+    public int NodeCoefficient { get; set { if (field != value) { field = value; sizedResourcesStale = true; } } } = 10; // 261209Cl 変更
 
     /// <summary>PPLL時に、どれだけの数の重なり合いを考慮するかをパラメータ.</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] //260405Cl 追加
@@ -791,7 +798,8 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
 
         if (FragShader == FragShaders.PPLL)
         {
-            initShaderStorage(); //Shader storage初期化
+            //initShaderStorage(); //Shader storage初期化 // 261209Cl 変更前: ここではオブジェクト初期化子の値 (NodeCoefficient など) がまだ入っておらず、常に既定の大きさで確保していた
+            // 261209Cl 変更: Shader storage は最初の Render で作る (sizedResourcesStale)
             initPostProcessTexture(); // (260319Ch) PPLL の最終カラーを FXAA 用 texture にコピーできるようにする
 
             GL.Disable(EnableCap.DepthTest);//PPLLモードの時、 DepthTest無効、
@@ -806,7 +814,8 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         }
         else if (FragShader == FragShaders.DDP)
         {
-            initDualDepthPeeling(); // (260319Ch) DDP 用 ping-pong FBO と accumulation texture を初期化する
+            //initDualDepthPeeling(); // (260319Ch) DDP 用 ping-pong FBO と accumulation texture を初期化する // 261209Cl 変更前
+            // 261209Cl 変更: DDP の FBO・texture も最初の Render で作る (MaxWidth・MaxHeight をオブジェクト初期化子で与えられるように)
             initPostProcessTexture(); // (260319Ch) DDP でも final composite を FXAA へ渡せるようにする
 
             GL.Disable(EnableCap.DepthTest); // (260319Ch) DDP の peel pass 自体は depth test を使わず custom min/max depth で進める
@@ -1135,14 +1144,42 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     #endregion ロード関連
 
     #region Shader Storage の初期化
+    /// <summary>261209Cl 追加: MaxWidth・MaxHeight・NodeCoefficient で大きさが決まる PPLL・DDP の資源を捨てる (作り直しの前に。glControl が current のときに呼ぶ)。
+    /// 名前 0 の削除は GL が黙って無視するので、まだ作っていない資源があってもよい</summary>
+    private void releaseSizedResources()
+    {
+        GL.DeleteBuffers(2, buffers);
+        GL.DeleteBuffer(clearBuf);
+        GL.DeleteTexture(headPtrTex);
+        GL.DeleteTexture(textDepthTex);
+        GL.DeleteFramebuffer(textDepthFbo);
+        GL.DeleteFramebuffers(2, ddpFramebuffers);
+        GL.DeleteTextures(2, ddpDepthTextures);
+        GL.DeleteTexture(ddpFrontBlenderTexture);
+        GL.DeleteTexture(ddpBackBlenderTexture);
+        GL.DeleteQuery(ddpQuery);
+        buffers[0] = buffers[1] = ddpDepthTextures[0] = ddpDepthTextures[1] = 0;
+        ddpFramebuffers[0] = ddpFramebuffers[1] = textDepthFbo = ddpQuery = 0;
+        clearBuf = headPtrTex = textDepthTex = ddpFrontBlenderTexture = ddpBackBlenderTexture = 0;
+    }
+
     /// <summary>Shader Storage の初期化</summary>
     private void initShaderStorage()
     {
         glControl.MakeCurrent();
 
         GL.GenBuffers(2, buffers);
-        var maxNodes = (uint)(NodeCoefficient * MaxWidth * MaxHeight);
+        //var maxNodes = (uint)(NodeCoefficient * MaxWidth * MaxHeight); // 261209Cl 変更前 (nodeSize の宣言の後へ移した)
         var nodeSize = 5 * sizeof(float) + sizeof(uint); // The size of a linked list node
+        // 261209Cl 変更 (ReciPro issue #75): 処理系が保証する SSBO の大きさ (GL_MAX_SHADER_STORAGE_BLOCK_SIZE、GL 4.3 の仕様の最小は 2^27 = 128 MiB) と
+        //  BufferData の int の上限で頭を抑える。あふれた断片はシェーダが nodeIdx < MaxNodes で捨てる (描かれないだけで壊れない)
+        GL.GetInteger64((GetPName)0x90DE, out long maxBlockSize); // GL_MAX_SHADER_STORAGE_BLOCK_SIZE (OpenTK の GetPName には無い)
+        var requestedNodes = (long)NodeCoefficient * MaxWidth * MaxHeight;
+        var maxNodes = (uint)Math.Min(requestedNodes, Math.Min(maxBlockSize > 0 ? maxBlockSize : int.MaxValue, int.MaxValue) / nodeSize);
+        if (_glLog)
+            OpenTK.GLControl.GLDebugLog.Log(Name, "PPLL/storage",
+                $"NodeCoefficient={NodeCoefficient} Max={MaxWidth}x{MaxHeight} requested={requestedNodes} nodes ({requestedNodes * nodeSize / 1048576.0:f1} MiB) " +
+                $"GL_MAX_SHADER_STORAGE_BLOCK_SIZE={maxBlockSize} ({maxBlockSize / 1048576.0:f1} MiB) allocated={maxNodes} nodes ({(long)maxNodes * nodeSize / 1048576.0:f1} MiB)");
 
         // Our atomic counter
         GL.BindBufferBase(BufferRangeTarget.AtomicCounterBuffer, 0, buffers[CounterBuffer]);
@@ -1173,7 +1210,11 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         // The buffer of linked lists
         GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 0, buffers[LinkedListBuffer]);
         GL.BufferData(BufferTarget.ShaderStorageBuffer, (int)(maxNodes * nodeSize), IntPtr.Zero, BufferUsageHint.DynamicDraw);
-        GL.Uniform1(GL.GetUniformLocation(Program, "MaxNodes"), maxNodes);
+        //GL.Uniform1(GL.GetUniformLocation(Program, "MaxNodes"), maxNodes); // 261209Cl 変更前
+        // 261209Cl 変更: Render の中から呼ぶようになり、いま使っている program が Program とは限らない。
+        //  ⚠ OpenTK に (int, int, uint) の版は無く、program を int のまま渡すと (int, int, float) が選ばれて uint の uniform に float を送り、GL のエラーで MaxNodes が 0 のまま (何も描かれない)。
+        //  program を uint にして (uint, int, uint) = glProgramUniform1ui を使う
+        GL.ProgramUniform1((uint)Program, GL.GetUniformLocation(Program, "MaxNodes"), maxNodes);
         var headPtrClearBuf = GC.AllocateUninitializedArray<uint>(MaxWidth * MaxHeight); // (260320Ch) uint[] を直接確保して余計な変換を避ける
         Array.Fill(headPtrClearBuf, uint.MaxValue); // (260320Ch) head pointer のクリア値 0xFFFFFFFF をまとめて初期化する
         GL.GenBuffers(1, out clearBuf);
@@ -1478,6 +1519,19 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         applyFrameUniforms(Program);
         if (TextProgram > 0)
             applyFrameUniforms(TextProgram);
+
+        // 261209Cl 追加 (ReciPro issue #75): PPLL の linked list (SSBO)・DDP の texture は、最初に中身を描くとき (と大きさの値を変えた後) にここで作る。
+        //  旧はコンストラクタで作っていたので、オブジェクト初期化子の NodeCoefficient・MaxWidth・MaxHeight が効かず、常に既定 (10 × 2560 × 1440 → SSBO 844 MiB) だった。
+        //  表示されないままの部品 (構造ビューアの PPLL・DDP など) は確保もしない
+        if (sizedResourcesStale && FragShader != FragShaders.ZSORT)
+        {
+            releaseSizedResources();
+            if (FragShader == FragShaders.PPLL)
+                initShaderStorage();
+            else
+                initDualDepthPeeling();
+            sizedResourcesStale = false;
+        }
 
         if (FragShader == FragShaders.PPLL)//PPLLモードの時
         {
