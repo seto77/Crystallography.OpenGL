@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics; // 260420Cl 追加 静的コンストラクタでの例外ログ出力用
 using System.Drawing;
+using System.IO; // 261209Cl 追加: PPLL・DDP の準備中の強制終了を次の起動で見つける印のファイル
 using System.Linq;
 using System.Management;
 using System.Runtime.InteropServices;
@@ -73,16 +74,143 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     public static string VersionForPpllStr => $"{VersionForPpll / 100}.{VersionForPpll / 10 % 10}.{VersionForPpll % 10}";
 
     /// <summary>PPLLのバージョンを満たしているか.</summary>
-    public static bool PpllEnabled => VersionForPpll <= Version;
+    //public static bool PpllEnabled => VersionForPpll <= Version; // 261209Cl 変更前
+    public static bool PpllEnabled => VersionForPpll <= Version && !ppllBlockedByCrashGuard; // 261209Cl 変更: 前の起動が PPLL の準備中に落ちていたら使わない (CrashGuardDirectory)
 
     /// <summary>DDPのために最低必要なOpenGLのバージョン (3桁整数, 410など)</summary>
     public static int VersionForDdp { get; } = 410; // (260319Ch) Dual depth peeling は draw-buffers blend を使う 4.1 core を前提とする
     public static string VersionForDdpStr => $"{VersionForDdp / 100}.{VersionForDdp / 10 % 10}.{VersionForDdp % 10}";
-    public static bool DdpEnabled => VersionForDdp <= Version;
+    //public static bool DdpEnabled => VersionForDdp <= Version; // 261209Cl 変更前
+    public static bool DdpEnabled => VersionForDdp <= Version && !ddpBlockedByCrashGuard; // 261209Cl 変更: PPLL と同じく、準備中に落ちていたら使わない
 
     private static readonly System.Version VersionForZsortApi = new(4, 1); // (260319Ch) 通常描画は 4.1 core context を要求
     private static readonly System.Version VersionForDdpApi = new(4, 1); // (260319Ch) DDP も 4.1 core context で動かす
     private static readonly System.Version VersionForPpllApi = new(4, 3); // (260319Ch) Ppll は SSBO / atomic counter のため 4.3 を維持
+
+    #region 261209Cl 追加 (ReciPro issue #75): PPLL・DDP の準備中の強制終了を次の起動で見つけ、その方式を止める
+    // ドライバの中のアクセス違反などは .NET の例外にならず、エラーの窓も出さずにプロセスが消える (Surface Laptop 3 の Radeon Vega 9 で回折シミュレータを開くと落ちた件の疑い)。
+    // そこで PPLL・DDP の部品を作る段と、最初の 1 枚を描く段 (大きさの資源の確保を含む) に入る前に、印のファイルへ段の名前を書き、済んだら消す。
+    // 正常な終了 (ProcessExit) でも消すので、印が残るのはプロセスが途中で消えたとき (落ちた・固まって強制終了された) だけ。
+    // 次の起動で残った印を見つけたら、その方式をこの GPU とドライバでは使わない (PpllEnabled・DdpEnabled が false になり、部品は ZSORT で作られる)。
+    // ドライバ (WMI の名前と版) が変わったら、止めた記録を捨てて試し直す
+
+    /// <summary>261209Cl 追加: 印のファイルを置くフォルダー。ホストが PPLL・DDP の部品を作る前に設定する (null なら印を使わない)。
+    /// 設定したときに前の起動の印を調べ、<see cref="CrashGuardTrippedStage"/>・PpllEnabled・DdpEnabled に反映する</summary>
+    public static string CrashGuardDirectory
+    {
+        get => crashGuardDirectory;
+        set
+        {
+            crashGuardDirectory = value;
+            loadCrashGuard();
+        }
+    }
+    private static string crashGuardDirectory;
+
+    /// <summary>261209Cl 追加: 前の起動が PPLL・DDP の準備中に終わっていたときの段 (例 "PPLL: compile shaders")。ホストが利用者に知らせるのに使う。無ければ null</summary>
+    public static string CrashGuardTrippedStage { get; private set; }
+
+    private static bool ppllBlockedByCrashGuard, ddpBlockedByCrashGuard;
+    private static bool crashGuardExitHooked;
+    private bool crashGuardFirstFrameDone; // この部品で最初の 1 枚を描き終えたか
+
+    private static string crashGuardRunningPath => Path.Combine(crashGuardDirectory, $"GLCrashGuard.running.{Environment.ProcessId}.txt");
+    private static string crashGuardBlockedPath => Path.Combine(crashGuardDirectory, "GLCrashGuard.blocked.txt");
+    private static string crashGuardDriver = ""; // "driver=" + WMI の GPU の名前と版 (列挙の順に左右されないよう並べる)。loadCrashGuard で決める
+
+    /// <summary>261209Cl 追加: 前の起動の印を調べる。止めた方式の記録 (GLCrashGuard.blocked.txt) は 1 行目がドライバ、以下に止めた方式と経緯。
+    /// 印 (GLCrashGuard.running.&lt;pid&gt;.txt) は 1 行目が方式と段、2 行目が印を書いたときのドライバ</summary>
+    private static void loadCrashGuard()
+    {
+        ppllBlockedByCrashGuard = ddpBlockedByCrashGuard = false;
+        CrashGuardTrippedStage = null;
+        if (crashGuardDirectory == null || DisablingOpenGL) // GL を使わない起動ではドライバを調べていないので、記録には触らない
+            return;
+        try
+        {
+            crashGuardDriver = "driver=" + string.Join(" / ", GraphicsInfo.Select(g => $"{g.Product} {g.Version}").Order(StringComparer.Ordinal));
+            var driverKnown = GraphicsInfo.Count > 0; // WMI で調べられなかったときは、ドライバが変わったとは判断しない
+            var blocked = File.Exists(crashGuardBlockedPath) ? File.ReadAllLines(crashGuardBlockedPath).ToList() : [];
+            var driverChanged = driverKnown && blocked.Count > 0 && blocked[0] != crashGuardDriver;
+            if (driverChanged)
+                blocked.Clear(); // ドライバか GPU が変わった: 試し直す
+            string tripped = null;
+            var adopted = new List<string>();
+            foreach (var path in Directory.GetFiles(crashGuardDirectory, "GLCrashGuard.running.*.txt"))
+                try
+                {
+                    // 同時に動いている別の ReciPro が書いている印は、落ちた印ではない (pid が同じ名前のプロセスとして生きていれば飛ばす。
+                    //  無い・別の名前 (pid の再利用)・調べられない (権限など) なら、書いたプロセスはもう無い)
+                    if (int.TryParse(Path.GetFileNameWithoutExtension(path).Split('.').Last(), out var pid) && pid != Environment.ProcessId)
+                    {
+                        var alive = false;
+                        try
+                        {
+                            using var p = Process.GetProcessById(pid);
+                            using var me = Process.GetCurrentProcess();
+                            alive = p.ProcessName == me.ProcessName;
+                        }
+                        catch (Exception) { }
+                        if (alive)
+                            continue;
+                    }
+                    var lines = File.ReadAllLines(path);
+                    adopted.Add(path);
+                    var stage = lines.Length > 0 ? lines[0].Trim() : "";
+                    var mode = stage.StartsWith(nameof(FragShaders.PPLL) + ":") ? nameof(FragShaders.PPLL) :
+                        stage.StartsWith(nameof(FragShaders.DDP) + ":") ? nameof(FragShaders.DDP) : null;
+                    if (mode == null || (driverKnown && lines.Length > 1 && lines[1] != crashGuardDriver))
+                        continue; // 印が壊れている (印を書く途中で終わった)、または更新する前のドライバでの出来事: 止めない
+                    if (blocked.Count == 0)
+                        blocked.Add(crashGuardDriver);
+                    if (!blocked.Contains(mode))
+                        blocked.Add(mode);
+                    blocked.Add($"# {DateTime.Now:yyyy-MM-dd HH:mm:ss} the previous run ended during \"{stage}\"");
+                    tripped ??= stage;
+                }
+                catch (Exception e) { Debug.WriteLine($"GLControlAlpha: crash guard marker {path} could not be read: {e.Message}"); } // 1 つの印の失敗で、ほかの記録を失わない
+
+            ppllBlockedByCrashGuard = blocked.Contains(nameof(FragShaders.PPLL));
+            ddpBlockedByCrashGuard = blocked.Contains(nameof(FragShaders.DDP));
+            // 止めた記録を先に書き、それから取り込んだ印を消す (書けなければ印は残り、次の起動でもう一度取り込む)。
+            //  記録を消すのはドライバが変わったときだけ (同時に起動した別の ReciPro が書いたばかりの記録を消さない)
+            if (tripped != null || driverChanged)
+            {
+                if (blocked.Count > 0)
+                    File.WriteAllLines(crashGuardBlockedPath, blocked);
+                else
+                    File.Delete(crashGuardBlockedPath);
+            }
+            foreach (var path in adopted)
+                File.Delete(path);
+            CrashGuardTrippedStage = tripped; // 記録できたときだけ知らせる
+        }
+        catch (Exception e) { Debug.WriteLine($"GLControlAlpha: crash guard could not be read: {e.Message}"); } // 印の読み書きの失敗で起動を止めない
+
+        if (!crashGuardExitHooked)
+        {
+            crashGuardExitHooked = true;
+            AppDomain.CurrentDomain.ProcessExit += (s, e) => { try { File.Delete(crashGuardRunningPath); } catch { } }; // 正常な終了では印を残さない
+        }
+    }
+
+    /// <summary>261209Cl 追加: 段に入る前に印へ段の名前を書く (stage が null なら印を消す)。PPLL・DDP の部品だけ。RECIPRO_GLDIAG のログにも段を残す (こちらは ZSORT も)</summary>
+    private void crashGuardMark(string stage)
+    {
+        if (_glLog)
+            OpenTK.GLControl.GLDebugLog.Log("GL_STAGE", $"{FragShader} #{CacheKey}", stage ?? "done");
+        if (crashGuardDirectory == null || FragShader == FragShaders.ZSORT)
+            return;
+        try
+        {
+            if (stage == null)
+                File.Delete(crashGuardRunningPath);
+            else
+                File.WriteAllText(crashGuardRunningPath, $"{FragShader}: {stage}{Environment.NewLine}{crashGuardDriver}"); // 2 行目は印を書いたときのドライバ (更新の前の落ちを新しいドライバのせいにしない)
+        }
+        catch (Exception e) { Debug.WriteLine($"GLControlAlpha: crash guard could not be written: {e.Message}"); } // 印の失敗で描画を止めない
+    }
+    #endregion
 
     private static int N = 0;
     private static int CacheKeySeed = 0; // (260319Ch) TextObject cache を GL context ごとに分離するための連番
@@ -741,6 +869,8 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
 
         FragShader = shaders;
 
+        crashGuardMark("create the window and the GL context"); // 261209Cl 追加 (ReciPro issue #75): PPLL・DDP の準備の段を印に書く (済んだらコンストラクタの末尾で消す)
+
         #region glControlの初期化
         SuspendLayout();
         // glControlのコンストラクタで、GraphicsModeを指定する必要があるが、これをするとデザイナが壊れるので、ここに書く。
@@ -774,6 +904,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         #endregion
 
         //Shader転送
+        crashGuardMark("compile and link the shaders"); // 261209Cl 追加
         var frag = FragShader == FragShaders.ZSORT ?
             Properties.Resources.fragZSORT :
             FragShader == FragShaders.DDP ?
@@ -796,6 +927,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
 
         GL.Disable(EnableCap.CullFace);//CullFaceは常に無効
 
+        crashGuardMark("prepare the post-process texture and the subroutines"); // 261209Cl 追加
         if (FragShader == FragShaders.PPLL)
         {
             //initShaderStorage(); //Shader storage初期化 // 261209Cl 変更前: ここではオブジェクト初期化子の値 (NodeCoefficient など) がまだ入っておらず、常に既定の大きさで確保していた
@@ -843,6 +975,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
             GL.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
         }
 
+        crashGuardMark("draw an empty frame"); // 261209Cl 追加: 下の set... が Render を呼び、物の無い画面を消して入れ替える
         Clip?.Generate(Program);
         if (TextProgram > 0)
             Clip?.Generate(TextProgram, false); // (260319Ch) text 側は clip plane の uniform だけ共有し、断面 polygon は mesh 側で維持する
@@ -853,6 +986,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         setDepthCueing();
 
         this.Disposed += GLControlAlpha_Disposed;
+        crashGuardMark(null); // 261209Cl 追加: 部品の準備は済んだ (最初の 1 枚は Render でもう一度印を付けて描く)
     }
 
     private void GLControlAlpha_Disposed(object sender, EventArgs e)
@@ -1175,11 +1309,21 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         //  BufferData の int の上限で頭を抑える。あふれた断片はシェーダが nodeIdx < MaxNodes で捨てる (描かれないだけで壊れない)
         GL.GetInteger64((GetPName)0x90DE, out long maxBlockSize); // GL_MAX_SHADER_STORAGE_BLOCK_SIZE (OpenTK の GetPName には無い)
         var requestedNodes = (long)NodeCoefficient * MaxWidth * MaxHeight;
-        var maxNodes = (uint)Math.Min(requestedNodes, Math.Min(maxBlockSize > 0 ? maxBlockSize : int.MaxValue, int.MaxValue) / nodeSize);
+        //var maxNodes = (uint)Math.Min(requestedNodes, Math.Min(maxBlockSize > 0 ? maxBlockSize : int.MaxValue, int.MaxValue) / nodeSize); // 261209Cl 変更前
+        //if (_glLog)
+        //    OpenTK.GLControl.GLDebugLog.Log(Name, "PPLL/storage",
+        //        $"NodeCoefficient={NodeCoefficient} Max={MaxWidth}x{MaxHeight} requested={requestedNodes} nodes ({requestedNodes * nodeSize / 1048576.0:f1} MiB) " +
+        //        $"GL_MAX_SHADER_STORAGE_BLOCK_SIZE={maxBlockSize} ({maxBlockSize / 1048576.0:f1} MiB) allocated={maxNodes} nodes ({(long)maxNodes * nodeSize / 1048576.0:f1} MiB)");
+        // 261209Cl 変更 (codex2 の指摘、作者の決定「確保量は据え置き」): シェーダの NodeType {vec4 color; float depth; uint next;} は std430 の配列で 1 要素 32 B
+        //  (vec4 を含む構造体は 16 B 境界にそろい、24 B が 32 B に切り上がる)。旧は 24 B で数えていたので、MaxNodes がバッファに入る数の 4/3 倍になり、
+        //  断片が容量の 3/4 を超えるとバッファの外へ書いていた。確保するバイト数は旧どおり (要求ノード数 × 24 B、上限で頭打ち) とし、MaxNodes をそのバイト数 ÷ 32 B にする
+        const int nodeStride = 32; // std430 での NodeType の配列の間隔 (RECIPRO_GLDIAG のログに GL が答える値も出す)
+        var bufferBytes = Math.Min(requestedNodes * nodeSize, Math.Min(maxBlockSize > 0 ? maxBlockSize : int.MaxValue, int.MaxValue));
+        var maxNodes = (uint)(bufferBytes / nodeStride);
         if (_glLog)
-            OpenTK.GLControl.GLDebugLog.Log(Name, "PPLL/storage",
-                $"NodeCoefficient={NodeCoefficient} Max={MaxWidth}x{MaxHeight} requested={requestedNodes} nodes ({requestedNodes * nodeSize / 1048576.0:f1} MiB) " +
-                $"GL_MAX_SHADER_STORAGE_BLOCK_SIZE={maxBlockSize} ({maxBlockSize / 1048576.0:f1} MiB) allocated={maxNodes} nodes ({(long)maxNodes * nodeSize / 1048576.0:f1} MiB)");
+            OpenTK.GLControl.GLDebugLog.Log("GL_STAGE", $"PPLL #{CacheKey} storage",
+                $"name={Name} NodeCoefficient={NodeCoefficient} Max={MaxWidth}x{MaxHeight} requested={requestedNodes} nodes x {nodeSize} B = {requestedNodes * nodeSize / 1048576.0:f1} MiB, " +
+                $"GL_MAX_SHADER_STORAGE_BLOCK_SIZE={maxBlockSize} ({maxBlockSize / 1048576.0:f1} MiB) -> MaxNodes={maxNodes} x {nodeStride} B = {(long)maxNodes * nodeStride / 1048576.0:f1} MiB");
 
         // Our atomic counter
         GL.BindBufferBase(BufferRangeTarget.AtomicCounterBuffer, 0, buffers[CounterBuffer]);
@@ -1209,7 +1353,28 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
 
         // The buffer of linked lists
         GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 0, buffers[LinkedListBuffer]);
-        GL.BufferData(BufferTarget.ShaderStorageBuffer, (int)(maxNodes * nodeSize), IntPtr.Zero, BufferUsageHint.DynamicDraw);
+        //GL.BufferData(BufferTarget.ShaderStorageBuffer, (int)(maxNodes * nodeSize), IntPtr.Zero, BufferUsageHint.DynamicDraw); // 261209Cl 変更前
+        // 261209Cl 変更: 要素の間隔は 32 B。確保できたかを GL_BUFFER_SIZE で確かめ (メモリの足りない機械では GL_OUT_OF_MEMORY で確保されないことがある)、
+        //  足りなければ半分にして試し直す (32 MiB まで)。MaxNodes は実際に確保できた大きさから決める (0 ならシェーダは何も書かない)
+        int allocatedBytes;
+        while (true)
+        {
+            GL.BufferData(BufferTarget.ShaderStorageBuffer, (int)((long)maxNodes * nodeStride), IntPtr.Zero, BufferUsageHint.DynamicDraw);
+            GL.GetBufferParameter(BufferTarget.ShaderStorageBuffer, BufferParameterName.BufferSize, out allocatedBytes);
+            if (allocatedBytes >= (long)maxNodes * nodeStride || maxNodes <= (1u << 20))
+                break;
+            maxNodes /= 2;
+        }
+        maxNodes = (uint)Math.Min(maxNodes, Math.Max(allocatedBytes, 0) / nodeStride);
+        if (_glLog) // 261209Cl 追加 (診断用): 確保できたか (GL のエラー・実際の大きさ) と、GL が答える配列の間隔
+        {
+            var error = GL.GetError();
+            int[] strideFromGl = [-1];
+            var nodeIndex = GL.GetProgramResourceIndex(Program, ProgramInterface.BufferVariable, "nodes[0].color");
+            if (nodeIndex != -1)
+                GL.GetProgramResource(Program, ProgramInterface.BufferVariable, nodeIndex, 1, [ProgramProperty.TopLevelArrayStride], 1, out _, strideFromGl);
+            OpenTK.GLControl.GLDebugLog.Log("GL_STAGE", $"PPLL #{CacheKey} storage", $"BufferData error={error} GL_BUFFER_SIZE={allocatedBytes} MaxNodes={maxNodes} GL_TOP_LEVEL_ARRAY_STRIDE={strideFromGl[0]}");
+        }
         //GL.Uniform1(GL.GetUniformLocation(Program, "MaxNodes"), maxNodes); // 261209Cl 変更前
         // 261209Cl 変更: Render の中から呼ぶようになり、いま使っている program が Program とは限らない。
         //  ⚠ OpenTK に (int, int, uint) の版は無く、program を int のまま渡すと (int, int, float) が選ばれて uint の uniform に float を送り、GL のエラーで MaxNodes が 0 のまま (何も描かれない)。
@@ -1500,6 +1665,10 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
             return;
         }
         _hasRenderedContent = true; // 260529Cl 追加: 実コンテンツ描画に到達 (ARM の swapchain 遅延生成を以後解除)
+        // 261209Cl 追加 (issue #75): PPLL・DDP の部品の最初の 1 枚 (と大きさの資源を作り直す回) は、印を付けて描く (SwapBuffers の後で消す)
+        var crashGuarded = FragShader != FragShaders.ZSORT && (sizedResourcesStale || !crashGuardFirstFrameDone);
+        if (crashGuarded)
+            crashGuardMark("set the viewport and the uniforms");
 
         // 260529Cl 変更: 実 back buffer サイズで Viewport (ARM 環境の ClientSize ズレ対策)
         var (vpW, vpH) = getRenderTargetPixels();
@@ -1523,6 +1692,8 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         // 261209Cl 追加 (ReciPro issue #75): PPLL の linked list (SSBO)・DDP の texture は、最初に中身を描くとき (と大きさの値を変えた後) にここで作る。
         //  旧はコンストラクタで作っていたので、オブジェクト初期化子の NodeCoefficient・MaxWidth・MaxHeight が効かず、常に既定 (10 × 2560 × 1440 → SSBO 844 MiB) だった。
         //  表示されないままの部品 (構造ビューアの PPLL・DDP など) は確保もしない
+        if (crashGuarded && sizedResourcesStale) // 261209Cl 追加
+            crashGuardMark($"allocate the buffers (NodeCoefficient={NodeCoefficient}, {MaxWidth}x{MaxHeight})");
         if (sizedResourcesStale && FragShader != FragShaders.ZSORT)
         {
             releaseSizedResources();
@@ -1532,6 +1703,8 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
                 initDualDepthPeeling();
             sizedResourcesStale = false;
         }
+        if (crashGuarded)
+            crashGuardMark("draw the first frame"); // 261209Cl 追加
 
         if (FragShader == FragShaders.PPLL)//PPLLモードの時
         {
@@ -1718,7 +1891,12 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         if (!renderingForBitmapCapture)
             glControl.SwapBuffers(); // (260523Ch) GenerateBitmap(renderBeforeRead: true) では back buffer の最終画像を直接読む
         // (260319Ch) 毎フレームの強制 GPU 完了待ちは CPU/GPU を直列化してしまうので通常描画では行わない
-        
+        if (crashGuarded) // 261209Cl 追加: 最初の 1 枚を描き終えた
+        {
+            crashGuardFirstFrameDone = true;
+            crashGuardMark(null);
+        }
+
         if (!renderingForBitmapCapture)
             Paint?.Invoke(this, new PaintEventArgs(glControlGraphics, glControl.ClientRectangle)); // (260523Ch) キャプチャ専用再描画では副作用を抑える
     }

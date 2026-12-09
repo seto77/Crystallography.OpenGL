@@ -40,6 +40,7 @@ namespace OpenTK.GLControl
             "glControlExpGonio",
             "glControlAxes",  // FormMain の Dock=Top GLControl (260529Cl)
             "RENDER_PROBE",
+            "GL_STAGE", // 261209Cl 追加 (ReciPro issue #75): GLControlAlpha の生成と PPLL・DDP の最初の描画の段 (Name が付く前のコンストラクタの中からも記録する)
         };
 
         // 未マッチ名を 1 回だけログするための重複除去セット。
