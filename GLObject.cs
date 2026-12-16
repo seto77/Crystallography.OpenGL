@@ -688,15 +688,38 @@ public class Clip
         }
     }
 
-    public void Generate(int program, bool generateRenderPlanes = true)
+    //public void Generate(int program, bool generateRenderPlanes = true) // 261216Cl 変更前
+    /// <param name="contextKey">261216Cl 追加: 呼び出し元の <see cref="GLControlAlpha.CacheKey"/>。断面の面の Location の登録と VAO をその context の物として扱う (G01)</param>
+    public void Generate(int program, bool generateRenderPlanes = true, int contextKey = 0)
     {
         if (generateRenderPlanes)
         {
             Program = program;
-            Planes.ForEach(p => p.Generate(program));
+            //Planes.ForEach(p => p.Generate(program)); // 261216Cl 変更前: context key 0 で Location を登録していたので、program の番号が同じ別の窓の Location を引き得た (G01)
+            Planes.ForEach(p => p.Generate(program, contextKey)); // 261216Cl 変更
         }
 
         ProgramLocations[program] = (GL.GetUniformLocation(program, "ClipPlanes"), GL.GetUniformLocation(program, "ClipNum"));
+    }
+
+    /// <summary>261216Cl 追加: 断面の面の VAO・VBO・EBO を消す (G03)。面を作った context を current にしてから呼ぶ。
+    /// 従来は <see cref="GLControlAlpha.SetClip"/> のたびに新しい面を作るだけで古い面を消さず、面 1 枚ごとに VAO 1 個と buffer 2 個が漏れていた。
+    /// <see cref="GLObject.Dispose"/> は使わない (Sphere・Cylinder の既定の VAO の登録まで消すため)。</summary>
+    /// <param name="contextKey">いま current の context の <see cref="GLControlAlpha.CacheKey"/>。別の context で作った面は消さない (同じ番号の別の物を消してしまうため)</param>
+    internal void ReleasePlanes(int contextKey)
+    {
+        foreach (var p in Planes)
+        {
+            if (p.Obj is (0, 0, 0)) // まだ作っていない・消した面
+                continue;
+            Debug.Assert(p.ContextKey == contextKey, "Clip の面は、作った context でだけ消す");
+            if (p.ContextKey != contextKey)
+                continue;
+            if (p.Obj.VAO != 0) GL.DeleteVertexArray(p.Obj.VAO);
+            if (p.Obj.VBO != 0) GL.DeleteBuffer(p.Obj.VBO);
+            if (p.Obj.EBO != 0) GL.DeleteBuffer(p.Obj.EBO);
+            p.Obj = default;
+        }
     }
 
     public void Render(int index, Material mat)

@@ -976,7 +976,8 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         }
 
         crashGuardMark("draw an empty frame"); // 261209Cl 追加: 下の set... が Render を呼び、物の無い画面を消して入れ替える
-        Clip?.Generate(Program);
+        //Clip?.Generate(Program); // 261216Cl 変更前
+        Clip?.Generate(Program, contextKey: CacheKey); // 261216Cl 変更: SetClip と同じく context key を渡す (G01。コンストラクタの中なので Clip はふつう null)
         if (TextProgram > 0)
             Clip?.Generate(TextProgram, false); // (260319Ch) text 側は clip plane の uniform だけ共有し、断面 polygon は mesh 側で維持する
         setDepthCueing();
@@ -1596,8 +1597,10 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     {
         if (Program < 1 || glControl == null) return; // 260420Cl 追加 DisablingOpenGL 時の二次的 NullReferenceException を回避
         glControl.MakeCurrent();
+        Clip?.ReleasePlanes(CacheKey); // 261216Cl 追加: 前の Clip の断面の面の VAO・buffer を消す (G03。従来は描き直すたびに漏れていた)
         Clip = clip;
-        clip?.Generate(Program);
+        //clip?.Generate(Program); // 261216Cl 変更前
+        clip?.Generate(Program, contextKey: CacheKey); // 261216Cl 変更: 断面の面をこの窓の context key で登録する (G01)
         if (TextProgram > 0)
             clip?.Generate(TextProgram, false); // (260319Ch) text も clip distance を使えるよう uniform location を登録する
     }
