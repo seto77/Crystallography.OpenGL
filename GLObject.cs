@@ -679,8 +679,9 @@ public class Clip
             {
                 UseFixedArgb = true,
                 IgnoreNormalSides = false,
-                Primitives = [(PT.TriangleFan, 0)]
+                //Primitives = [(PT.TriangleFan, 0)] // 261216Cl 変更前: 要素数 0 で上書きしていたため、切り口のふた (断面) が描かれていなかった
             };
+            obj.Primitives = [obj.Primitives[0]]; // 261216Cl 変更: 面の扇だけを、Polygon が数えた要素数のまま残す (辺と点は描かない)
             Planes.Add(obj);
             PrmsF.AddRange(prms.ToArrayF());
             PrmsD.Add(prms);
@@ -1373,8 +1374,9 @@ public class Pipe : GLObject
 
         var height = vec.Length;
         CircumscribedSphereCenter = new V4d(o + vec / 2.0, 1);
-        //var maxR = Math.Max(r1, r2);
-        CircumscribedSphereRadius = Math.Max(height / 2, Math.Max(r1, r2)); //Math.Sqrt(height * height / 4 + maxR * maxR);
+        var maxR = Math.Max(r1, r2); // 261216Cl 復活
+        //CircumscribedSphereRadius = Math.Max(height / 2, Math.Max(r1, r2)); //Math.Sqrt(height * height / 4 + maxR * maxR); // 261216Cl 変更前: 外接球より小さく、面に垂直な結合が面に「接するだけ」と判定されてクリップされず、境界の外へ突き出ていた
+        CircumscribedSphereRadius = Math.Sqrt(height * height / 4 + maxR * maxR); // 261216Cl 変更: 円柱・円錐を包む本当の外接球 (使うのはクリップの判定だけ。Z 順は中心だけを使う)
 
         if (slices == 0 && stacks == 0)
         {
