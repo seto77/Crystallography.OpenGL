@@ -21,8 +21,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="OpenTK.Graphics" Version="4.8.2" />
-    <PackageReference Include="OpenTK.Windowing.Desktop" Version="4.8.2" />
+    <!-- 261218Cl: <PackageReference Include="OpenTK.Graphics" Version="4.8.2" /> -->
+    <PackageReference Include="OpenTK.Graphics" Version="4.9.4" /><!-- 261218Cl: same as the OpenTK 4.9.4 already resolved by the apps -->
+    <!-- 261218Cl: <PackageReference Include="OpenTK.Windowing.Desktop" Version="4.8.2" /> -->
+    <PackageReference Include="OpenTK.Windowing.Desktop" Version="4.9.4" /><!-- 261218Cl: same as the OpenTK 4.9.4 already resolved by the apps -->
   </ItemGroup>
 
   <ItemGroup>
