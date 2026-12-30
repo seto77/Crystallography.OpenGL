@@ -14,8 +14,6 @@ public static class GLGeometry
     /// 2. 法線ベクトル
     /// 3. 中心座標
     /// </summary>
-    /// <param name="points"></param>
-    /// <returns></returns>
     public static (List<uint> Indices, V3d Center, V3d Norm) PolygonInfo(IEnumerable<V3d> _points, in V3d origin)
     {
         ArgumentNullException.ThrowIfNull(_points);
@@ -96,8 +94,6 @@ public static class GLGeometry
     }
 
     /// <summary>Z軸(001)を引数のベクトルvに回転させる行列を生成する</summary>
-    /// <param name="v"></param>
-    /// <returns></returns>
     public static M3d CreateRotationFromZ(V3d v)
     {
         v.Normalize();
@@ -110,8 +106,6 @@ public static class GLGeometry
     }
 
     /// <summary>Z軸(001)を引数のベクトルvに回転させる行列を生成する</summary>
-    /// <param name="v"></param>
-    /// <returns></returns>
     public static M3d CreateRotationToZ(V3d v)
     {
         v.Normalize();

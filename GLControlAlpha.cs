@@ -690,7 +690,6 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
 
     #region ロード関連
     /// <summary>//バージョンチェック。メモリの例外（通常のCatchでは捉えられない）を吐くので別メソッドにした。</summary>
-    /// <returns></returns>
     private static string[] CheckVersion()
     {
         try
@@ -766,8 +765,6 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     }
 
     /// <summary>GLControlのGraphicsを得る。メモリの例外（通常のCatchでは捉えられない）を吐くので別メソッドにした。</summary>
-    /// <param name="control"></param>
-    /// <returns></returns>
     private static Graphics getGraphics(GLControl control)
     {
         try { return control.CreateGraphics(); }
@@ -1001,9 +998,6 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
 
     #region　Shaderの作成 (CreateShader)
     /// <summary>シェーダーを作成する。SetShaderから呼ばれる</summary>
-    /// <param name="vertexShaderCode"></param>
-    /// <param name="fragmentShaderCode"></param>
-    /// <returns></returns>
     private int CreateShader(string vertexShaderCode, string geometryShaderCode, string fragmentShaderCode)
     {
         glControl.MakeCurrent();
@@ -1593,7 +1587,6 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     #region クリップ操作
 
     /// <summary>Clipをセットする。nullをセットした場合はクリップが無効化される</summary>
-    /// <param name="clip"></param>
     public void SetClip(Clip clip)
     {
         if (Program < 1 || glControl == null) return; // 260420Cl 追加 DisablingOpenGL 時の二次的 NullReferenceException を回避

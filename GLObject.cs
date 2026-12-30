@@ -46,9 +46,6 @@ public readonly struct Vertex
     public readonly V2f Uv;
 
     /// <summary>テクスチャ無しのポリゴン</summary>
-    /// <param name="position"></param>
-    /// <param name="normal"></param>
-    /// <param name="argb"></param>
     public Vertex(V3f position, V3f normal, int argb)
     {
         Position = position;
@@ -59,8 +56,6 @@ public readonly struct Vertex
     }
 
     /// <summary>テクスチャ無しのポリゴン</summary>
-    /// <param name="position"></param>
-    /// <param name="argb"></param>
     public Vertex(V3f position, int argb)
     {
         Position = position;
@@ -77,9 +72,6 @@ public readonly struct Vertex
     /// 文字列のコンストラクタ
     /// 文字列の場合はNormalが中心座標, Positionは中心からのシフト量(X,Yはピクセル単位、Zはワールド単位で、回転の影響を受けない)を表す. 
     /// </summary>
-    /// <param name="position"></param>
-    /// <param name="normal"></param>
-    /// <param name="uv"></param>
     public Vertex(V3f position, V3f normal, V2f uv)
     {
         if (GLControlAlpha.DisableTextRendering)
@@ -242,8 +234,6 @@ public abstract class GLObject
 
 
     /// <summary>コンストラクタ、デストラクタ</summary>
-    /// <param name="material"></param>
-    /// <param name="mode"></param>
     public GLObject(Material material, DrawingMode mode)
     {
         Material = material;
@@ -268,8 +258,6 @@ public abstract class GLObject
 
     #region 静的メソッド
     /// <summary>静的メソッド. program番号をセットし、各バッファオブジェクトなどGPUに転送する. 描画前に必ず一度実行する必要がある。</summary>
-    /// <param name="program"></param>
-    /// <param name="objects"></param>
     public static void Generate(int program, IEnumerable<GLObject> objects, int contextKey = 0) // (260319Ch) location / default VAO cache を context ごとに分離
     {
         if (program < 0) return;
@@ -363,7 +351,6 @@ public abstract class GLObject
     }
 
     /// <summary>静的メソッド. パラメータのロケーションをセット</summary>
-    /// <param name="Program"></param>
     public static Location GetLocation(int Program)
     {
         var loc = new Location
@@ -413,7 +400,6 @@ public abstract class GLObject
     /// program番号をセットし、各バッファオブジェクトなどGPUに転送する. 描画前に必ず一度実行する必要がある。
     /// 内部的には、静的メソッド Generate(int program, GLObject[] objs)を呼び出す。
     /// </summary>
-    /// <param name="program"></param>
     public void Generate(int program, int contextKey = 0) => Generate(program, [this], contextKey); // (260319Ch) 呼び出し元 control の context key を伝搬する
 
     /// レンダリングを実行. Progaramが正しくセットされていない(Generate()をしていない)場合は例外が発生
@@ -809,10 +795,6 @@ public class Polygon : GLObject
 
     public Polygon(Material mat, DrawingMode mode, params V3d[] vertices) : this(vertices, mat, mode) { } // 260717Cl 変更: params 配列は呼び出し毎に新規なので複製不要
 
-    /// <summary></summary>
-    /// <param name="vertices"></param>
-    /// <param name="mat"></param>
-    /// <param name="mode"></param>
     //260317Cl 変更: vertices.Count()の繰り返し呼出しを回避するためToArray具体化
     public Polygon(IEnumerable<V3d> vertices, Material mat, DrawingMode mode) : base(mat, mode)
     {
@@ -865,8 +847,6 @@ public class Polygon : GLObject
         }
     }
     /// <summary>多角形を分解する (Quadsにして返す)</summary>
-    /// <param name="order"></param>
-    /// <returns></returns>
     public Polygon[] Decompose(int order = 1)
     {
         V3d[] inputs;
@@ -912,9 +892,6 @@ public class Polygon : GLObject
 
 
     /// <summary>Decomposeから呼びばれる再帰的関数</summary>
-    /// <param name="srcVertex"></param>
-    /// <param name="ord"></param>
-    /// <returns></returns>
     static V3d[][] decompose(V3d[] srcVertex, int ord)
     {
         if (ord == 0)//ゼロの場合、これ以上分解しない
@@ -950,8 +927,6 @@ public class Polygon : GLObject
 /// <param name="a">頂点a</param>
 /// <param name="b">頂点b</param>
 /// <param name="c">頂点c</param>
-/// <param name="mat"></param>
-/// <param name="mode"></param>
 public class Triangle(V3d a, V3d b, V3d c, Material mat, DrawingMode mode) : Polygon([a, b, c], mat, mode)
 {
     public Triangle(Vector3DBase a, Vector3DBase b, Vector3DBase c, Material mat, DrawingMode mode)
@@ -1071,10 +1046,6 @@ public class Polyhedron : GLObject
     public Polyhedron(IEnumerable<Vector3DBase> vertices, Material mat, DrawingMode mode)
         : this(vertices.Select(v => new V3d(v.X, v.Y, v.Z)), mat, mode) { }
 
-    /// <summary></summary>
-    /// <param name="vertices"></param>
-    /// <param name="mat"></param>
-    /// <param name="mode"></param>
     public Polyhedron(IEnumerable<V3d> vertices, Material mat, DrawingMode mode) : base(mat, mode)
     {
         var vrs = vertices as V3d[] ?? vertices.ToArray(); // 260717Cl 変更: IEnumerable の多重列挙 (Average/Max/ToArray) を避けるため最初に一度だけ配列化
