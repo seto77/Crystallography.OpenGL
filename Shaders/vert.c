@@ -17,13 +17,13 @@ out gl_PerVertex
 	float gl_ClipDistance[8];
 };
 
-uniform mat4 ObjectMatrix; //Object matrix
-uniform mat4 WorldMatrix; //world matrix
-uniform mat4 ViewMatrix; // view matrix
-uniform mat4 ProjMatrix; // projection matrix
-uniform vec3 LightPosition; // Position of light
-uniform vec3 EyePosition;// Position of eye
-uniform vec2 ViewportSize;// Viewport Size
+uniform mat4 ObjectMatrix;
+uniform mat4 WorldMatrix;
+uniform mat4 ViewMatrix;
+uniform mat4 ProjMatrix;
+uniform vec3 LightPosition;
+uniform vec3 EyePosition;
+uniform vec2 ViewportSize;
 
 // A, B, C, and D for Ax + By + Cz + D = 0
 uniform vec4 ClipPlanes[8];
@@ -32,14 +32,14 @@ uniform int ClipNum = 8;
 uniform int FixedArgb;
 uniform bool UseFixedArgb = false;
 
-// Inputs from vertex shader
+// Outputs to the fragment shader (261230Cl corrected)
 //out VertexData
 //{
 out float fWithTexture;//-1: without texture, +1: with texture.
-out vec3 fNormal;//Normal direction
-out vec3 fLight;//Light direction
-out vec3 fView;//View direction
-out vec4 fColor;//Color
+out vec3 fNormal;
+out vec3 fLight;
+out vec3 fView;
+out vec4 fColor;
 out float fZ;//Depth
 out vec2 fUv;//texture coordinates
 //} vs_out;

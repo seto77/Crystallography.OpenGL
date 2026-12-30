@@ -93,9 +93,14 @@ public sealed class MeshSnapshot
         {
             case Sphere s: snap.Kind = SnapshotKind.Sphere; snap.SphereCenter = s.Origin; snap.SphereRadius = s.Radius; break;
             case Ellipsoid: snap.Kind = SnapshotKind.Ellipsoid; break;
-            case Cylinder cy: snap.Kind = SnapshotKind.Cylinder; snap.PipeOrigin = cy.Origin; snap.PipeVector = cy.Vector; snap.PipeRadius1 = cy.Radius1; snap.PipeRadius2 = cy.Radius2; break;
-            case Cone co: snap.Kind = SnapshotKind.Cone; snap.PipeOrigin = co.Origin; snap.PipeVector = co.Vector; snap.PipeRadius1 = co.Radius1; snap.PipeRadius2 = co.Radius2; break;
-            case Pipe p: snap.Kind = SnapshotKind.Pipe; snap.PipeOrigin = p.Origin; snap.PipeVector = p.Vector; snap.PipeRadius1 = p.Radius1; snap.PipeRadius2 = p.Radius2; break;
+            // 261230Cl 変更前
+            //case Cylinder cy: snap.Kind = SnapshotKind.Cylinder; snap.PipeOrigin = cy.Origin; snap.PipeVector = cy.Vector; snap.PipeRadius1 = cy.Radius1; snap.PipeRadius2 = cy.Radius2; break;
+            //case Cone co: snap.Kind = SnapshotKind.Cone; snap.PipeOrigin = co.Origin; snap.PipeVector = co.Vector; snap.PipeRadius1 = co.Radius1; snap.PipeRadius2 = co.Radius2; break;
+            //case Pipe p: snap.Kind = SnapshotKind.Pipe; snap.PipeOrigin = p.Origin; snap.PipeVector = p.Vector; snap.PipeRadius1 = p.Radius1; snap.PipeRadius2 = p.Radius2; break;
+            case Pipe p: // 261230Cl 変更: Cylinder・Cone も同じ 4 項目 (Pipe のメンバー) を写すので、1 つにまとめた
+                snap.Kind = p switch { Cylinder => SnapshotKind.Cylinder, Cone => SnapshotKind.Cone, _ => SnapshotKind.Pipe };
+                (snap.PipeOrigin, snap.PipeVector, snap.PipeRadius1, snap.PipeRadius2) = (p.Origin, p.Vector, p.Radius1, p.Radius2);
+                break;
             case Polyhedron: snap.Kind = SnapshotKind.Polyhedron; break;
             case Torus: snap.Kind = SnapshotKind.Torus; break;
             case Lines: snap.Kind = SnapshotKind.Lines; break;

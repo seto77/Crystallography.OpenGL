@@ -195,7 +195,7 @@ public abstract class GLObject
     /// <summary>描画するかどうか</summary>
     public bool Rendered = true;
 
-    /// <summary>trueの時は(Vertexの色ではなく)Material構造体中のColorが使われる</summary>
+    /// <summary>trueの時は(Vertexの色ではなく)Materialクラス中のColorが使われる (261230Cl 訂正)</summary>
     public bool UseFixedArgb = true;
 
     /// <summary>Z sorting で透明度を計算する時のZを一時期的に格納する変数</summary>
@@ -208,7 +208,6 @@ public abstract class GLObject
     #endregion publicなフィールド
 
     #region コンストラクタ、デストラクタ
-    /// <summary>静的コンストラクタ</summary>
     static GLObject()
     {
         //ビデオカード検索
@@ -233,7 +232,6 @@ public abstract class GLObject
     }
 
 
-    /// <summary>コンストラクタ、デストラクタ</summary>
     public GLObject(Material material, DrawingMode mode)
     {
         Material = material;
@@ -263,7 +261,6 @@ public abstract class GLObject
         if (program < 0) return;
         ArgumentNullException.ThrowIfNull(objects);
 
-        //Locationを取得
         if (!Location.TryGetValue((contextKey, program), out var location))
         {
             location = GetLocation(program); // (260319Ch) 同じ program 番号でも別 context なら別 location を持つ
@@ -308,7 +305,6 @@ public abstract class GLObject
             }
         }
 
-        //ローカル関数
         void GenerateSub(GLObject o)
         {
             // 260717Cl 変更: VAO を先に bind し、EBO バインドを VAO 状態として記録する (Render 毎の EBO 再バインドを不要にする)。
@@ -398,7 +394,7 @@ public abstract class GLObject
 
     /// <summary>
     /// program番号をセットし、各バッファオブジェクトなどGPUに転送する. 描画前に必ず一度実行する必要がある。
-    /// 内部的には、静的メソッド Generate(int program, GLObject[] objs)を呼び出す。
+    /// 内部的には、静的メソッド Generate(int program, IEnumerable&lt;GLObject&gt; objects, int contextKey)を呼び出す。 (261230Cl 訂正)
     /// </summary>
     public void Generate(int program, int contextKey = 0) => Generate(program, [this], contextKey); // (260319Ch) 呼び出し元 control の context key を伝搬する
 
@@ -449,15 +445,26 @@ public abstract class GLObject
 
         foreach (var (t, len) in Primitives)
         {
-            if ((t == PT.Triangles || t == PT.TriangleStrip || t == PT.TriangleFan)
-                && (Mode == DrawingMode.Surfaces || Mode == DrawingMode.SurfacesAndEdges || Mode == DrawingMode.Text))
-                SetMaterialAndDrawElements(location, true, t, len, offset);
-            else
+            // 261230Cl 変更前
+            //if ((t == PT.Triangles || t == PT.TriangleStrip || t == PT.TriangleFan)
+            //    && (Mode == DrawingMode.Surfaces || Mode == DrawingMode.SurfacesAndEdges || Mode == DrawingMode.Text))
+            //    SetMaterialAndDrawElements(location, true, t, len, offset);
+            //else
+            //{
+            //    if ((t == PT.Lines || t == PT.LinesAdjacency || t == PT.LineLoop || t == PT.LineStrip) && (Mode == DrawingMode.Edges || Mode == DrawingMode.SurfacesAndEdges))
+            //        SetMaterialAndDrawElements(location, false, t, len, offset);
+            //    else if (t == PT.Points && Mode == DrawingMode.Points)
+            //        SetMaterialAndDrawElements(location, false, t, len, offset);
+            //}
+            switch (t) // 261230Cl 変更
             {
-                if ((t == PT.Lines || t == PT.LinesAdjacency || t == PT.LineLoop || t == PT.LineStrip) && (Mode == DrawingMode.Edges || Mode == DrawingMode.SurfacesAndEdges))
+                case PT.Triangles or PT.TriangleStrip or PT.TriangleFan when Mode is DrawingMode.Surfaces or DrawingMode.SurfacesAndEdges or DrawingMode.Text:
+                    SetMaterialAndDrawElements(location, true, t, len, offset);
+                    break;
+                case PT.Lines or PT.LinesAdjacency or PT.LineLoop or PT.LineStrip when Mode is DrawingMode.Edges or DrawingMode.SurfacesAndEdges:
+                case PT.Points when Mode is DrawingMode.Points:
                     SetMaterialAndDrawElements(location, false, t, len, offset);
-                else if (t == PT.Points && Mode == DrawingMode.Points)
-                    SetMaterialAndDrawElements(location, false, t, len, offset);
+                    break;
             }
             offset += len * sizeOfUInt;
         }
@@ -511,7 +518,7 @@ public abstract class GLObject
 
     /// <summary>
     /// レンダリングを実行. Progaramが正しくセットされていない(Generate()をしていない)場合は例外が発生. 
-    /// PPLLモードはCullFaceとDepthTestが無効、通常モードはCullFaceとDepthTestが有効
+    /// PPLL・DDPモードはDepthTestが無効、ZSORTモードはDepthTestが有効. CullFaceは、クリップ断面のステンシルを作る間を除き常に無効 (261230Cl 訂正)
     /// </summary>
     /// <param name="clip">Clip平面</param>
     public void Render(Clip clip = null)
@@ -569,17 +576,17 @@ public abstract class GLObject
                     var location = Location[(ContextKey, Program)]; // 260717Cl 追加: ループ内の辞書引きを1回に
                     Span<int> others = stackalloc int[indices.Length]; // 261111Cl 追加: 「i 番目以外」の index の置き場 (ループの外で 1 回だけ確保。indices は 200 未満)
                     Span<int> single = stackalloc int[1]; // 261111Cl 追加: 「i 番目だけ」の置き場
-                    GL.Enable(EnableCap.StencilTest);//Stencilテスト有効
+                    GL.Enable(EnableCap.StencilTest);
                     foreach (var i in indices)
                     {
-                        DepthTest(false);//Depthテスト無効
+                        DepthTest(false);
 
                         if (location.PassNormalIndex != -1)//PPLLモードの場合は
                             GL.UniformSubroutines(ShaderType.FragmentShader, 1, ref location.PassNormalIndex);//サブルーチンをNormalにする
 
-                        GL.Clear(ClearBufferMask.StencilBufferBit);//ステンシルバッファークリア
+                        GL.Clear(ClearBufferMask.StencilBufferBit);
                         GL.ColorMask(false, false, false, false); //色は全くかきこまない
-                        GL.Enable(EnableCap.CullFace);//CullFace有効
+                        GL.Enable(EnableCap.CullFace);
                         GL.StencilFunc(StencilFunction.Always, 0, 0);//Stencil Funcを設定 (Always)
                         GL.UseProgram(Program); // (260319Ch) clip.Render() が別 program を使った後でも元へ戻す
                         //clip.EnableClips(Program, [i]);//i番目のクリップのみ有効化 // 261111Cl 変更前
@@ -603,7 +610,7 @@ public abstract class GLObject
 
                         GL.ColorMask(true, true, true, true);
                         GL.StencilFunc(StencilFunction.Notequal, 0, ~0); //ステンシル値が0でない部分が描画(切断面の描画). ~0 は補数(11111111)
-                        GL.Disable(EnableCap.CullFace);//CullFace無効化
+                        GL.Disable(EnableCap.CullFace);
                         GL.UseProgram(Program); // (260319Ch) clip plane 描画後に対象 object の program へ戻す
                         //clip.EnableClips(Program, indices.Where(j => j != i));//i番目のクリップ以外を有効化 // 261111Cl 変更前: 毎回 Where と ToArray で配列を作っていた
                         int othersCount = 0; // 261111Cl 変更: 順序はそのまま i 以外を詰める
@@ -613,7 +620,7 @@ public abstract class GLObject
                         DepthTest(CurrentDepthTestEnabled); // (260319Ch) ZSORT / PPLL / DDP すべてで現在の phase の depth state をそのまま復元する
                         clip.Render(i, Material);//i番目のクリップ面を描画
                     }
-                    GL.Disable(EnableCap.StencilTest);//Stencilテスト無効化
+                    GL.Disable(EnableCap.StencilTest);
                     GL.UseProgram(Program); // (260319Ch) 最後の本体描画前に program を戻す
                     clip.EnableClips(Program, indices);//全クリップ有効化
                     Render(); //物体全体の描画
@@ -810,10 +817,12 @@ public class Polygon : GLObject
             var normF = V3d.Cross(vecs[0] - vecs[1], vecs[1] - vecs[2]).ToV3f();
             Vertices = [new Vertex(vecs[0].ToV3f(), normF, mat.Argb), new Vertex(vecs[1].ToV3f(), normF, mat.Argb), new Vertex(vecs[2].ToV3f(), normF, mat.Argb)]; // 260717Cl 変更: LINQ を展開
             Indices = [0, 1, 2, 0, 1, 2, 0, 1, 2];
-            Primitives = new (PT Type, int Count)[3];
-            Primitives[0] = (PT.Triangles, 3);//surfaces
-            Primitives[1] = (PT.LineLoop, 3);//edges
-            Primitives[2] = (PT.Points, 3);//points
+            // 261230Cl 変更前
+            //Primitives = new (PT Type, int Count)[3];
+            //Primitives[0] = (PT.Triangles, 3);//surfaces
+            //Primitives[1] = (PT.LineLoop, 3);//edges
+            //Primitives[2] = (PT.Points, 3);//points
+            Primitives = [(PT.Triangles, 3), (PT.LineLoop, 3), (PT.Points, 3)]; //surfaces, edges, points // 261230Cl 変更
         }
         else
         {
@@ -833,17 +842,21 @@ public class Polygon : GLObject
                 Vertices[i] = new Vertex(vecs[i].ToV3f(), normF, mat.Argb);
             Vertices[^1] = new Vertex(centerF, normF, mat.Argb);
 
-            Indices = new uint[indicesArray.Length * 3 - 4];
-            Primitives = new (PT Type, int Count)[3];
-            //surfaces
-            indicesArray.AsSpan().CopyTo(Indices.AsSpan(0, indicesArray.Length));
-            Primitives[0] = (PT.TriangleFan, indicesList.Count);
-            //edges
-            indicesArray.AsSpan(2).CopyTo(Indices.AsSpan(indicesArray.Length, indicesArray.Length - 2));
-            Primitives[1] = (PT.LineLoop, indicesList.Count - 2);
-            //points
-            indicesArray.AsSpan(2).CopyTo(Indices.AsSpan(indicesArray.Length * 2 - 2, indicesArray.Length - 2));
-            Primitives[2] = (PT.Points, indicesList.Count - 2);
+            // 261230Cl 変更前
+            //Indices = new uint[indicesArray.Length * 3 - 4];
+            //Primitives = new (PT Type, int Count)[3];
+            ////surfaces
+            //indicesArray.AsSpan().CopyTo(Indices.AsSpan(0, indicesArray.Length));
+            //Primitives[0] = (PT.TriangleFan, indicesList.Count);
+            ////edges
+            //indicesArray.AsSpan(2).CopyTo(Indices.AsSpan(indicesArray.Length, indicesArray.Length - 2));
+            //Primitives[1] = (PT.LineLoop, indicesList.Count - 2);
+            ////points
+            //indicesArray.AsSpan(2).CopyTo(Indices.AsSpan(indicesArray.Length * 2 - 2, indicesArray.Length - 2));
+            //Primitives[2] = (PT.Points, indicesList.Count - 2);
+            var ring = indicesArray.AsSpan(2); // 261230Cl 変更: 先頭の 2 つ (中心と、始点の 1 回目) を除いた、頂点の一周
+            Indices = [.. indicesArray, .. ring, .. ring]; //surfaces, edges, points
+            Primitives = [(PT.TriangleFan, indicesArray.Length), (PT.LineLoop, ring.Length), (PT.Points, ring.Length)];
         }
     }
     /// <summary>多角形を分解する (Quadsにして返す)</summary>
@@ -907,7 +920,7 @@ public class Polygon : GLObject
             newVertices[i * 2 + 1] = srcVertex[i];
         }
 
-        var center = TkEx.Average(srcVertex);//中心を算出
+        var center = TkEx.Average(srcVertex);
 
         //中心と新しい頂点を組み合わせて、3角形を作り、再帰的に分割する
         var resultVertices = new V3d[newVertices.Length][];
@@ -921,12 +934,6 @@ public class Polygon : GLObject
 }
 
 /// <summary>三角形</summary>
-/// <remarks>
-/// 三角形
-/// </remarks>
-/// <param name="a">頂点a</param>
-/// <param name="b">頂点b</param>
-/// <param name="c">頂点c</param>
 public class Triangle(V3d a, V3d b, V3d c, Material mat, DrawingMode mode) : Polygon([a, b, c], mat, mode)
 {
     public Triangle(Vector3DBase a, Vector3DBase b, Vector3DBase c, Material mat, DrawingMode mode)
@@ -1103,20 +1110,26 @@ public class Polyhedron : GLObject
                 var normF = polygonInfo.Norm.ToV3f(); // 260717Cl 追加: 頂点毎の再変換を避ける
                 foreach (var p in cand)
                     vList.Add(new Vertex(p.ToV3f(), normF, mat.Argb));//多面体頂点を追加
-                vList.Add(new Vertex(polygonInfo.Center.ToV3f(), normF, mat.Argb));//多面体中心を追加
+                vList.Add(new Vertex(polygonInfo.Center.ToV3f(), normF, mat.Argb));//面の中心を追加 (261230Cl 訂正)
 
-                var iTemp = new List<uint>([(uint)(vList.Count - 1)]);//多面体中心のインデックスを追加
-                var offsetIndices = polygonInfo.Indices.Select(n => n + offset).ToList();
-                iTemp.AddRange(offsetIndices);//多面体頂点のインデックスを追加
-
-                iList2.Add(iTemp);
-                types.Add(PT.TriangleFan);
-
+                // 261230Cl 変更前
+                //var iTemp = new List<uint>([(uint)(vList.Count - 1)]);//多面体中心のインデックスを追加
+                //var offsetIndices = polygonInfo.Indices.Select(n => n + offset).ToList();
+                //iTemp.AddRange(offsetIndices);//多面体頂点のインデックスを追加
+                //
+                //iList2.Add(iTemp);
+                //types.Add(PT.TriangleFan);
+                //
+                //offsetIndices.RemoveAt(0);
+                //iList2.Add(offsetIndices);
+                //iList2.Add(offsetIndices);
+                //types.Add(PT.LineLoop);
+                //types.Add(PT.Points);
+                var offsetIndices = polygonInfo.Indices.Select(n => n + offset).ToList(); // 261230Cl 変更
+                iList2.Add([(uint)(vList.Count - 1), .. offsetIndices]); //TriangleFan: 面の中心と、始点に戻る頂点の列
                 offsetIndices.RemoveAt(0);
-                iList2.Add(offsetIndices);
-                iList2.Add(offsetIndices);
-                types.Add(PT.LineLoop);
-                types.Add(PT.Points);
+                iList2.AddRange([offsetIndices, offsetIndices]); //LineLoop, Points
+                types.AddRange([PT.TriangleFan, PT.LineLoop, PT.Points]);
 
                 offset += (uint)(cand.Length + 1);
             }
@@ -1161,13 +1174,15 @@ public class Polyhedron : GLObject
             p[i].ShowClippedSection = false;
             p[i].Tag = Tag;
         }
-        if (order == 0)
-            return p;
-        else
-        {
-            var polygons = p.SelectMany(o => o.Decompose(order)).ToArray();
-            return polygons;
-        }
+        // 261230Cl 変更前
+        //if (order == 0)
+        //    return p;
+        //else
+        //{
+        //    var polygons = p.SelectMany(o => o.Decompose(order)).ToArray();
+        //    return polygons;
+        //}
+        return order == 0 ? p : [.. p.SelectMany(o => o.Decompose(order))]; // 261230Cl 変更
     }
 }
 
@@ -1357,7 +1372,7 @@ public class Pipe : GLObject
         ShowClippedSection = true;
         Origin = o;
         Vector = vec;
-        var rotMat = GLGeometry.CreateRotationFromZ(vec);//回転行列を計算
+        var rotMat = GLGeometry.CreateRotationFromZ(vec);
 
         Radius1 = r1;
         Radius2 = r2;
@@ -1899,7 +1914,7 @@ public class TextObject : GLObject
                 var fullHeight = strSize.Height;
 
                 using var bmp = new Bitmap(fullWidth, fullHeight);
-                using var g = Graphics.FromImage(bmp);//ImageオブジェクトのGraphicsオブジェクトを作成する
+                using var g = Graphics.FromImage(bmp);
                 g.Clear(Color.Transparent); // (260319Ch) PPLL overlay で背景 alpha が残らないよう bitmap を透明初期化する
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
                 if (whiteEdge)
@@ -1952,9 +1967,7 @@ public class TextObject : GLObject
                     System.Buffer.BlockCopy(argb, (top + y) * stride + left * 4, trimmed, y * width * 4, width * 4); //System. は OpenTK の Buffer enum との衝突回避
                 #endregion
 
-                //空いてるテクスチャID番号を調べ、TextureNumberに格納
                 TextureNum = GL.GenTexture();
-                // テクスチャをバインドする
                 GL.BindBuffer(BufferTarget.PixelUnpackBuffer, 0); // (260319Ch) PPLL 用 clearBuf が bind 済みでも text bitmap は CPU メモリから直接 upload する
                 GL.BindTexture(TextureTarget.Texture2D, TextureNum);
                 //テクスチャ用バッファに色情報を流し込む

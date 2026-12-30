@@ -105,7 +105,7 @@ public static class GLGeometry
             return M3d.CreateFromAxisAngle(V3d.Cross(v, Z), V3d.CalculateAngle(Z, v));
     }
 
-    /// <summary>Z軸(001)を引数のベクトルvに回転させる行列を生成する</summary>
+    /// <summary>引数のベクトルvをZ軸(001)に回転させる行列を生成する (行列 × 列ベクトルとして使うとき) (261230Cl 訂正)</summary>
     public static M3d CreateRotationToZ(V3d v)
     {
         v.Normalize();

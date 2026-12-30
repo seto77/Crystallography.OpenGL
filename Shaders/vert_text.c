@@ -15,12 +15,12 @@ out gl_PerVertex
 	float gl_ClipDistance[8];
 };
 
-uniform mat4 ObjectMatrix; //Object matrix
-uniform mat4 WorldMatrix; //world matrix
-uniform mat4 ViewMatrix; // view matrix
-uniform mat4 ProjMatrix; // projection matrix
+uniform mat4 ObjectMatrix;
+uniform mat4 WorldMatrix;
+uniform mat4 ViewMatrix;
+uniform mat4 ProjMatrix;
 uniform vec3 EyePosition; // Position of eye // (260319Ch) Text popout must follow the active camera direction
-uniform vec2 ViewportSize;// Viewport Size
+uniform vec2 ViewportSize;
 uniform int FixedArgb;
 uniform bool UseFixedArgb = false;
 
@@ -31,8 +31,8 @@ uniform int ClipNum = 8;
 out float fZ;//Depth
 out vec2 fUv;//texture coordinates
 flat out vec4 fColor; // (260319Ch) PPLL text path can colorize from alpha without relying on texture RGB
-flat out vec2 fAnchorPixel; // (260319Ch) PPLL text visibility is decided from one anchor sample instead of per-fragment depth clipping
-flat out float fAnchorDepth; // (260319Ch) Anchor depth is compared against the mesh prepass depth texture in fragPPLL_text
+flat out vec2 fAnchorPixel; // (260319Ch) Anchor pixel of the label. fragPPLL_text no longer uses it: visibility is tested per fragment (261230Cl corrected)
+flat out float fAnchorDepth; // (260319Ch) Anchor depth of the label. fragPPLL_text no longer uses it either (261230Cl corrected)
 
 vec4 unpackArgb(int argb)
 {
@@ -43,7 +43,7 @@ vec3 gPosition;
 
 void main(void)
 {
-	// renderTextVertex(); // (260319Ch) Legacy shared text path stays commented in vert.c for reference.
+	// renderTextVertex(); // (260319Ch) The shared text path (renderTextVertex) is still active in vert.c. (261230Cl corrected)
 	gPosition = vPosition;
 
 	vec4 worldOrigin = WorldMatrix * ObjectMatrix * vec4(0.0, 0.0, 0.0, 1.0);

@@ -49,7 +49,7 @@ bool isAnchorVisible()
 void main()
 {
 	if (!isAnchorVisible())
-		discard; // (260319Ch) Whole-label visibility is decided once at the anchor point instead of clipping per fragment
+		discard; // (260319Ch) Visibility is tested per fragment against the depth at its own pixel, see isAnchorVisible (261230Cl corrected)
 
 	vec4 c = texture(Texture, fUv); // (260319Ch) Keep bitmap RGB so the white outline stays visible in PPLL mode
 	if (c.a <= 0.001)

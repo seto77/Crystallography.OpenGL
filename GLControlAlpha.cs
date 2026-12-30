@@ -70,7 +70,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
 
     /// <summary>PPLLのために最低必要なOpenGLのバージョン (3桁整数, 430など)</summary>
     public static int VersionForPpll { get; } = 430;
-    /// <summary>PPLLのために最低必要なOpenGLのバージョン (文字列, 3.3.0など)</summary>
+    /// <summary>PPLLのために最低必要なOpenGLのバージョン (文字列, 4.3.0など) (261230Cl 訂正)</summary>
     public static string VersionForPpllStr => $"{VersionForPpll / 100}.{VersionForPpll / 10 % 10}.{VersionForPpll % 10}";
 
     /// <summary>PPLLのバージョンを満たしているか.</summary>
@@ -243,7 +243,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     private readonly Dictionary<int, ProgramLocations> programLocations = []; // (260319Ch) ZSORT は mesh/text の 2 program を持てるようにする
     private int passPpll1Index = 0;
     private int passPpll2Index = 0;
-    private int passNormalIndex = 0; // (260319Ch) Ppll では text を最後に通常 alpha blend で重ねる
+    //private int passNormalIndex = 0; // (260319Ch) Ppll では text を最後に通常 alpha blend で重ねる // 261230Cl 無効化: 値を入れるだけで、読む所が無い
     private int passPpllTextIndex = 0; // (260319Ch) PPLL text は linked-list を再合成して半透明遮蔽を反映する
     private int passDdpInitIndex = 0;
     private int passDdpPeelIndex = 0;
@@ -266,7 +266,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         PPLL,
         /// <summary>Object-level Z (depth) sorting with alpha blending (ZSORT)</summary>
         ZSORT,
-        /// <summary>Double depth peeling (DDP)</summary>
+        /// <summary>Dual depth peeling (DDP) (261230Cl 訂正)</summary>
         DDP
 
     }
@@ -898,16 +898,22 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
             return;
         glControlGraphics = g;
         
-        //glControlの再初期化ここまで
         #endregion
 
         //Shader転送
         crashGuardMark("compile and link the shaders"); // 261209Cl 追加
-        var frag = FragShader == FragShaders.ZSORT ?
-            Properties.Resources.fragZSORT :
-            FragShader == FragShaders.DDP ?
-            Properties.Resources.fragDDP : // (260319Ch) DDP は fragDDP.c を使う
-            Properties.Resources.fragPPLL.Replace("MAX_FRAGMENTS ##", $"MAX_FRAGMENTS {MaxFragments}");
+        // 261230Cl 変更前
+        //var frag = FragShader == FragShaders.ZSORT ?
+        //    Properties.Resources.fragZSORT :
+        //    FragShader == FragShaders.DDP ?
+        //    Properties.Resources.fragDDP : // (260319Ch) DDP は fragDDP.c を使う
+        //    Properties.Resources.fragPPLL.Replace("MAX_FRAGMENTS ##", $"MAX_FRAGMENTS {MaxFragments}");
+        var frag = FragShader switch // 261230Cl 変更
+        {
+            FragShaders.ZSORT => Properties.Resources.fragZSORT,
+            FragShaders.DDP => Properties.Resources.fragDDP, // (260319Ch) DDP は fragDDP.c を使う
+            _ => Properties.Resources.fragPPLL.Replace("MAX_FRAGMENTS ##", $"MAX_FRAGMENTS {MaxFragments}"),
+        };
 
         Program = CreateShader(Properties.Resources.vert, Properties.Resources.geom, frag);
         var textFrag = FragShader == FragShaders.PPLL ? Properties.Resources.fragPPLLText : Properties.Resources.fragZSORTText;
@@ -936,7 +942,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
 
             passPpll1Index = GL.GetSubroutineIndex(Program, ShaderType.FragmentShader, "passPPLL1"); // (260319Ch) UniformSubroutines には subroutine index を渡す
             passPpll2Index = GL.GetSubroutineIndex(Program, ShaderType.FragmentShader, "passPPLL2"); // (260319Ch) resource index ではなく API 対応の index を使う
-            passNormalIndex = GL.GetSubroutineIndex(Program, ShaderType.FragmentShader, "passNormal"); // (260319Ch) text overlay 用の通常描画 path
+            //passNormalIndex = GL.GetSubroutineIndex(Program, ShaderType.FragmentShader, "passNormal"); // (260319Ch) text overlay 用の通常描画 path // 261230Cl 無効化: 同上
             passPpllTextIndex = GL.GetSubroutineIndex(Program, ShaderType.FragmentShader, "passLabelOverlay"); // (260319Ch) text pixel ごとに linked-list を再合成する PPLL 専用 path
 
             quad = new Quads(new Vec3d(-1, -1, 1), new Vec3d(1, -1, 1), new Vec3d(1, 1, 1), new Vec3d(-1, 1, 1), new Material(0), DrawingMode.Surfaces);
@@ -997,7 +1003,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     }
 
     #region　Shaderの作成 (CreateShader)
-    /// <summary>シェーダーを作成する。SetShaderから呼ばれる</summary>
+    /// <summary>シェーダーを作成する。コンストラクタから呼ばれる (261230Cl 訂正)</summary>
     private int CreateShader(string vertexShaderCode, string geometryShaderCode, string fragmentShaderCode)
     {
         glControl.MakeCurrent();
@@ -1097,39 +1103,40 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         GL.Uniform1(locations.DepthCueingFar, (float)DepthCueing.Zfar);
     }
 
-    private void copyPpllTextDepthTexture()
-    {
-        if (textDepthTex == 0 || glControl == null)
-            return;
-
-        // 260529Cl 変更: ClientSize → 実 back buffer 基準 (ARM 環境のサイズミスマッチ対策)
-        var (rtW, rtH) = getRenderTargetPixels();
-        var width = Math.Min(rtW, MaxWidth);
-        var height = Math.Min(rtH, MaxHeight);
-        if (width <= 0 || height <= 0)
-            return;
-
-        GL.ActiveTexture(TextureUnit.Texture1);
-        GL.BindTexture(TextureTarget.Texture2D, textDepthTex);
-        GL.CopyTexSubImage2D(TextureTarget.Texture2D, 0, 0, 0, 0, 0, width, height); // (260319Ch) Snapshot the mesh depth prepass so text visibility can be judged from the label anchor
-        GL.ActiveTexture(TextureUnit.Texture0);
-    }
-
-    private void bindPpllTextDepthTexture()
-    {
-        if (TextProgram < 1 || textDepthTex == 0 || !programLocations.TryGetValue(TextProgram, out var locations))
-            return;
-
-        GL.UseProgram(TextProgram);
-        if (locations.DepthTexture != -1)
-            GL.Uniform1(locations.DepthTexture, 1);
-        if (locations.UseAnchorVisibility != -1)
-            GL.Uniform1(locations.UseAnchorVisibility, 1);
-
-        GL.ActiveTexture(TextureUnit.Texture1);
-        GL.BindTexture(TextureTarget.Texture2D, textDepthTex);
-        GL.ActiveTexture(TextureUnit.Texture0);
-    }
+    // 261230Cl 無効化: 下の 2 つ (copyPpllTextDepthTexture・bindPpllTextDepthTexture) はどこからも呼ばれていない
+    //private void copyPpllTextDepthTexture()
+    //{
+    //    if (textDepthTex == 0 || glControl == null)
+    //        return;
+    //
+    //    // 260529Cl 変更: ClientSize → 実 back buffer 基準 (ARM 環境のサイズミスマッチ対策)
+    //    var (rtW, rtH) = getRenderTargetPixels();
+    //    var width = Math.Min(rtW, MaxWidth);
+    //    var height = Math.Min(rtH, MaxHeight);
+    //    if (width <= 0 || height <= 0)
+    //        return;
+    //
+    //    GL.ActiveTexture(TextureUnit.Texture1);
+    //    GL.BindTexture(TextureTarget.Texture2D, textDepthTex);
+    //    GL.CopyTexSubImage2D(TextureTarget.Texture2D, 0, 0, 0, 0, 0, width, height); // (260319Ch) Snapshot the mesh depth prepass so text visibility can be judged from the label anchor
+    //    GL.ActiveTexture(TextureUnit.Texture0);
+    //}
+    //
+    //private void bindPpllTextDepthTexture()
+    //{
+    //    if (TextProgram < 1 || textDepthTex == 0 || !programLocations.TryGetValue(TextProgram, out var locations))
+    //        return;
+    //
+    //    GL.UseProgram(TextProgram);
+    //    if (locations.DepthTexture != -1)
+    //        GL.Uniform1(locations.DepthTexture, 1);
+    //    if (locations.UseAnchorVisibility != -1)
+    //        GL.Uniform1(locations.UseAnchorVisibility, 1);
+    //
+    //    GL.ActiveTexture(TextureUnit.Texture1);
+    //    GL.BindTexture(TextureTarget.Texture2D, textDepthTex);
+    //    GL.ActiveTexture(TextureUnit.Texture0);
+    //}
 
     private void initPostProcessTexture()
     {
@@ -1293,7 +1300,6 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         clearBuf = headPtrTex = textDepthTex = ddpFrontBlenderTexture = ddpBackBlenderTexture = 0;
     }
 
-    /// <summary>Shader Storage の初期化</summary>
     private void initShaderStorage()
     {
         glControl.MakeCurrent();
@@ -1604,7 +1610,6 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     #region レンダリング
     public bool SkipRendering = false;
 
-    /// <summary>レンダリング</summary>
     public void Render()
     {
         // 260529Cl 追加: 早期 return より前に Render 入口を必ずログ。フィルタリングを回避するため Name が target でなくとも記録できるよう、
@@ -1881,7 +1886,9 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
             //描画対称に透明なものが一つでもあるとき
             if (requiresTransparencySorting())
                 updateTransparentOrder();
-            renderObjects();// draw scene
+            //renderObjects();// draw scene // 261230Cl 変更前
+            foreach (var obj in CollectionsMarshal.AsSpan(glObjects)) // 261230Cl 変更: renderObjects() を展開
+                obj.Render(Clip);
         }
         if (shouldApplyPostAntiAliasing())
             resolvePostAntiAliasing(); // (260319Ch) PPLL/DDP は最終画像へ 1 回だけ FXAA を掛けてジャギーを和らげる
@@ -1959,11 +1966,12 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         glObjects.Sort((o1, o2) => o1.Z.CompareTo(o2.Z));
     }
 
-    private void renderObjects()
-    {
-        foreach (var obj in CollectionsMarshal.AsSpan(glObjects))
-            obj.Render(Clip);
-    }
+    // 261230Cl 変更前: 呼び出し側 (Render の Zsort の分岐) に展開した
+    //private void renderObjects()
+    //{
+    //    foreach (var obj in CollectionsMarshal.AsSpan(glObjects))
+    //        obj.Render(Clip);
+    //}
 
     private void renderObjects(bool includeTextObjects, bool includeNonTextObjects)
     {
@@ -2052,7 +2060,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         if (e.Button == MouseButtons.Right) //260801Cl 追加: 右クリック 3 回判定のためのドラッグ量測定用
             rightMouseDownPoint = e.Location;
 
-        //右ダブルクリックは、Orthographic <=> Perspective の切り替え
+        //CTRL+右ダブルクリックは、Orthographic <=> Perspective の切り替え (261230Cl 訂正)
         if (e.Clicks == 2 && e.Button == MouseButtons.Right && (ModifierKeys & Keys.Control) == Keys.Control)
             ProjectionMode = ProjectionMode == ProjectionModes.Orhographic ? ProjectionModes.Perspective : ProjectionModes.Orhographic;
     }

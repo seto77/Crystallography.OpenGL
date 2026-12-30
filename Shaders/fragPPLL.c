@@ -48,7 +48,7 @@ out vec4 FragColor;
 
 void sortFragments(inout NodeType frags[MAX_FRAGMENTS], int count)
 {
-    // Legacy inline sort in passPPLL2 is kept below for reference. (260319Ch)
+    // Sort back to front (descending depth). The legacy inline sort is no longer kept in passPPLL2. (260319Ch) (261230Cl corrected)
     int i;
     int j;
     NodeType tmp;

@@ -26,10 +26,10 @@ uniform sampler2D Texture;
 // Input from vertex shader
 //in VertexData
 //{
-in vec3 fNormal;//Normal direction
-in vec3 fLight;//Light direction
-in vec3 fView;//View direction
-in vec4 fColor;//Color
+in vec3 fNormal;
+in vec3 fLight;
+in vec3 fView;
+in vec4 fColor;
 in float fZ;//Depth
 in vec2 fUv;//texture coordinates
 //} fs_in;
