@@ -257,7 +257,8 @@ public abstract class GLObject
         Sphere.DefaultDictionary.Remove((ContextKey, Program)); // (260319Ch) 別 context の default VAO を巻き込まない
         Cylinder.DefaultDictionary.Remove((ContextKey, Program));
         if (this is TextObject t)
-            TextObject.DefaultDictionaly.Remove((t.ContextCacheKey, Program, t.TextureNum)); // (260319Ch) text VAO cache は context 単位で破棄する 260717Cl 変更: ContainsKey の事前判定は不要 (Remove は存在しないキーで no-op)
+            //TextObject.DefaultDictionaly.Remove((t.ContextCacheKey, Program, t.TextureNum)); // 261230Cl 変更前
+            TextObject.DefaultDictionaly.Remove((t.ContextCacheKey, Program, t.TextureNum, t.Popout)); // 261230Cl 変更: 鍵に浮かせ量を追加 // (260319Ch) text VAO cache は context 単位で破棄する 260717Cl 変更: ContainsKey の事前判定は不要 (Remove は存在しないキーで no-op)
         GL.DeleteBuffers(1, ref Obj.VBO);
         GL.DeleteBuffers(1, ref Obj.EBO);
         GL.DeleteVertexArrays(1, ref Obj.VAO);
@@ -291,12 +292,14 @@ public abstract class GLObject
 
             if (o is TextObject t)
             {
-                if (TextObject.DefaultDictionaly.TryGetValue((t.ContextCacheKey, program, t.TextureNum), out var def))
+                //if (TextObject.DefaultDictionaly.TryGetValue((t.ContextCacheKey, program, t.TextureNum), out var def)) // 261230Cl 変更前
+                if (TextObject.DefaultDictionaly.TryGetValue((t.ContextCacheKey, program, t.TextureNum, t.Popout), out var def)) // 261230Cl 変更: 同じ文字でも、浮かせ量が違えば別の VAO にする
                     o.Obj = def;//Defaultテキストであれば、VAO, VBO, EBOをセットしておしまい。
                 else
                 {
                     GenerateSub(o);
-                    TextObject.DefaultDictionaly.Add((t.ContextCacheKey, program, t.TextureNum), (o.Obj)); // (260319Ch) 別 context の text VAO を誤再利用しない
+                    //TextObject.DefaultDictionaly.Add((t.ContextCacheKey, program, t.TextureNum), (o.Obj)); // 261230Cl 変更前
+                    TextObject.DefaultDictionaly.Add((t.ContextCacheKey, program, t.TextureNum, t.Popout), (o.Obj)); // 261230Cl 変更 // (260319Ch) 別 context の text VAO を誤再利用しない
                 }
             }
             else
@@ -1842,7 +1845,8 @@ public class TextObject : GLObject
 {
     private static readonly Dictionary<(int ContextKey, int Program, string Text, float FontSize, int Argb, bool WhiteEdge), (int TextureNum, Vertex[] Vertices)> dic = []; // (260319Ch) GL context を跨ぐ text texture 再利用を防ぐ
 
-    public static readonly Dictionary<(int ContextKey, int Program, int TextureNum), (int VBO, int VAO, int EBO)> DefaultDictionaly = []; // (260319Ch) text VAO/VBO cache も context ごとに分離
+    //public static readonly Dictionary<(int ContextKey, int Program, int TextureNum), (int VBO, int VAO, int EBO)> DefaultDictionaly = []; // (260319Ch) text VAO/VBO cache も context ごとに分離 // 261230Cl 変更前
+    public static readonly Dictionary<(int ContextKey, int Program, int TextureNum, double Popout), (int VBO, int VAO, int EBO)> DefaultDictionaly = []; // 261230Cl 変更: 浮かせ量は頂点の Z に入っているので鍵に加える (場面ごとに消えるので、増えるのは文字と浮かせ量の組の数だけ)
 
     private static readonly V2f p00 = new(0, 0), p01 = new(0, 1), p10 = new(1, 0), p11 = new(1, 1);
     private static readonly uint[] indices = [0, 1, 2, 3];
@@ -1903,7 +1907,16 @@ public class TextObject : GLObject
             if (dic.TryGetValue((ContextCacheKey, program, text, fontSize, mat.Argb, whiteEdge), out var obj))//辞書に登録されている場合
             {
                 TextureNum = obj.TextureNum;
-                Vertices = obj.Vertices;
+                //Vertices = obj.Vertices; // 261230Cl 変更前: 浮かせ量が違っても先に作った頂点を使い、ラベルが原子の球に埋もれるか、浮きすぎていた
+                // 261230Cl 変更: 浮かせ量 (頂点の Z) が違うときは、テクスチャはそのまま使い、頂点だけを作り直して登録も新しいほうに替える (登録の数は増えない)
+                if (obj.Vertices[0].Position.Z == (float)popout)
+                    Vertices = obj.Vertices;
+                else
+                {
+                    var z = (float)popout;
+                    Vertices = Array.ConvertAll(obj.Vertices, v => new Vertex(new V3f(v.Position.X, v.Position.Y, z), v.Normal, v.Uv));
+                    dic[(ContextCacheKey, program, text, fontSize, mat.Argb, whiteEdge)] = (TextureNum, Vertices);
+                }
             }
             else //辞書に登録されていない場合
             {

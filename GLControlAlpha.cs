@@ -344,6 +344,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
 
     /// <summary>
     /// PPLL時の最大ノード数を決める係数. NodeCoefficient * MaxWidth * MaxHeight * 24 bytes　(=5*float+ 1*uint)  分のメモリーが確保される
+    /// (シェーダの 1 ノードは std430 の配列で 32 bytes を占めるので、入るノードの数は NodeCoefficient * MaxWidth * MaxHeight の 3/4。261230Cl 訂正)
     /// ここの数値をどれくらい大きくするか。オリジナルでは20にしていたが。。。
     /// この値を変更しても、SetShader()は実行されない (その後FragShaderを変更する必要あり)。 (261209Cl: 下の行に改めた)
     /// 261209Cl: 資源は最初の Render で作るので、オブジェクト初期化子で与えた値が効く。後から変えても次の Render で作り直す。
