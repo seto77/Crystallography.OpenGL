@@ -695,9 +695,17 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         try
         {
             var versionString = GL.GetString(StringName.Version);
-            var ver = versionString?
-                .Split(['.', ' '], StringSplitOptions.RemoveEmptyEntries)
-                .Where(s => s.All(char.IsDigit))
+            // 261231Cl 変更前: 後ろのドライバーの番号 ("4.6 (Core Profile) Mesa 23.1.0" の 23) まで拾っていた
+            //var ver = versionString?
+            //    .Split(['.', ' '], StringSplitOptions.RemoveEmptyEntries)
+            //    .Where(s => s.All(char.IsDigit))
+            //    .Take(3)
+            //    .ToArray();
+            var ver = versionString? // 261231Cl 変更: 数字で始まる最初の語だけを見る
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .FirstOrDefault(s => char.IsDigit(s[0]))?
+                .Split('.')
+                .Where(s => s.Length > 0 && s.All(char.IsDigit))
                 .Take(3)
                 .ToArray();
 
@@ -705,7 +713,8 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
             {
                 null or { Length: 0 } => null,
                 { Length: 1 } => [ver[0], "0", "0"],
-                { Length: 2 } => [ver[0], ver[1], "0"],
+                //{ Length: 2 } => [ver[0], ver[1], "0"], // 261231Cl 変更前
+                { Length: 2 } or [_, _, { Length: > 1 }] => [ver[0], ver[1], "0"], // 261231Cl 変更: 3 番目が 2 桁以上のとき ("4.6.14830" など) はドライバーの番号
                 _ => ver,
             }; // (260320Ch) 長さごとの補完を switch 式で簡潔にまとめる
         }
@@ -2114,6 +2123,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     public void SetPerspectiveDistance(double distance)
     {
         SkipRendering = true;
+        distance = Math.Max(distance, 0.01); // 261231Cl 追加: 0 だと視点の向きが失われ (NaN)、距離を戻しても表示が戻らなかった
         viewFrom = viewFrom.Normalized() * distance;
         viewFromF = viewFromF.Normalized() * (float)distance;
         setViewMatrix();

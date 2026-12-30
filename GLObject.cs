@@ -1020,7 +1020,8 @@ public class HoledDisk : GLObject
         {
             uint i0 = (uint)i;
             uint i1 = i < slices - 1 ? (uint)(i + 1) : 0u;
-            uint i2 = (uint)(i < slices - 1 ? i + slices + 1 : slices + 1);
+            //uint i2 = (uint)(i < slices - 1 ? i + slices + 1 : slices + 1); // 261231Cl 変更前
+            uint i2 = (uint)(i < slices - 1 ? i + slices + 1 : slices); // 261231Cl 変更: 最後の四角形は、内側の円の最初の点へ戻る
             uint i3 = (uint)(i + slices);
             Indices[n++] = i0; Indices[n++] = i1; Indices[n++] = i2;
             Indices[n++] = i0; Indices[n++] = i2; Indices[n++] = i3;
@@ -1069,6 +1070,7 @@ public class Polyhedron : GLObject
                 {
                     V3d A = vrs[i], B = vrs[j], C = vrs[k];
                     var V = V3d.Cross(C - A, A - B);
+                    if (V.LengthSquared <= 1E-8 * (C - A).LengthSquared * (A - B).LengthSquared) continue; // 261231Cl 追加: 一直線に並ぶ 3 点は平面を決めない (全頂点を含む 1 枚の面に潰れていた)
 
                     // 260717Cl 変更: 2回の All 走査を1回のループに統合 (判定式・閾値は従来と同一)
                     bool anyPositive = false, anyNegative = false; //平面の両側に頂点があるか
@@ -1691,7 +1693,8 @@ public class Torus : GLObject
         }
 
         //すべての頂点を座標変換
-        var transMat = GLGeometry.CreateRotationToZ(norm).ToMatrix4d();
+        //var transMat = GLGeometry.CreateRotationToZ(norm).ToMatrix4d(); // 261231Cl 変更前
+        var transMat = GLGeometry.CreateRotationFromZ(norm).ToMatrix4d(); // 261231Cl 変更: Z 軸を法線 norm へ向ける回転 (Pipe・Disk と同じ。以前は法線の x・y の符号が逆だった)
         transMat.Column3 = new V4d(origin, 1);
 
         //最後のslices2個は、surfacesやedgeを計算しやすくするための最初のslices2個の複製
@@ -1960,7 +1963,10 @@ public class TextObject : GLObject
                 var width = right - left;
                 var height = bottom - top;
                 if (width == 0 || height == 0)
+                {
+                    Primitives = null; // 261231Cl 追加: 描く物なしにする (頂点が無いまま描画へ進み、KeyNotFoundException になっていた)
                     return; // (260319Ch) 全透明テクスチャは GPU リソースを作らない
+                }
 
                 var trimmed = GC.AllocateUninitializedArray<byte>(width * height * 4);
                 for (int y = 0; y < height; y++)
