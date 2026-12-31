@@ -134,6 +134,7 @@ public abstract class GLObject
     private static readonly Dictionary<(int ContextKey, int Program), Location> Location = []; // (260319Ch) 複数 GL context 間で program 番号が衝突しても location を取り違えない
     internal static int CurrentFragmentRenderPassIndex = -1; // (260319Ch) PPLL / DDP の RenderPass も UseProgram 後に毎 draw 明示する
     internal static bool CurrentDepthTestEnabled = true; // (260319Ch) clip 描画後にレンダリング phase ごとの depth test state を復元する
+    internal static bool CurrentDepthWriteEnabled = true; // 261231Cl 追加: depth test をしている間、深さも書くか (PPLL の linked list を作る間だけ false)
 
     private const int sizeOfInt = sizeof(int); // 260717Cl 変更: static readonly → const
     private const int sizeOfUInt = sizeof(uint);
@@ -618,6 +619,7 @@ public abstract class GLObject
                             if (j != i) others[othersCount++] = j;
                         clip.EnableClips(Program, others[..othersCount]);//i番目のクリップ以外を有効化 // 261111Cl 変更
                         DepthTest(CurrentDepthTestEnabled); // (260319Ch) ZSORT / PPLL / DDP すべてで現在の phase の depth state をそのまま復元する
+                        if (!CurrentDepthWriteEnabled) GL.DepthMask(false); // 261231Cl 追加
                         clip.Render(i, Material);//i番目のクリップ面を描画
                     }
                     GL.Disable(EnableCap.StencilTest);

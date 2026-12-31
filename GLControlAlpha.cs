@@ -243,7 +243,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     private readonly Dictionary<int, ProgramLocations> programLocations = []; // (260319Ch) ZSORT は mesh/text の 2 program を持てるようにする
     private int passPpll1Index = 0;
     private int passPpll2Index = 0;
-    //private int passNormalIndex = 0; // (260319Ch) Ppll では text を最後に通常 alpha blend で重ねる // 261230Cl 無効化: 値を入れるだけで、読む所が無い
+    private int passNormalIndex = 0; // 261231Cl 復活 (261230Cl に無効化): PPLL で、不透明な物体の深さを先に書くときに使う
     private int passPpllTextIndex = 0; // (260319Ch) PPLL text は linked-list を再合成して半透明遮蔽を反映する
     private int passDdpInitIndex = 0;
     private int passDdpPeelIndex = 0;
@@ -330,13 +330,13 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     // could support higher resolutions, but this is reasonable for
     // this application
 
-    /// <summary>画像の最大幅 (PPLL・DDPのパラメータ). 261209Cl: 変えると次の Render で PPLL・DDP の資源を作り直す</summary>
+    /// <summary>画像の最大幅 (PPLL・DDPのパラメータ). 261209Cl: 変えると次の Render で PPLL・DDP の資源を作り直す. 261231Cl: 描く範囲のほうが大きければ Render が広げる</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] //260405Cl 追加
     [Category("Rendering properties")]
     //public int MaxWidth { get; set; } = 2560; // 261209Cl 変更前
     public int MaxWidth { get; set { if (field != value) { field = value; sizedResourcesStale = true; } } } = 2560; // 261209Cl 変更
 
-    /// <summary>画像の最大高さ (PPLL・DDPのパラメータ). 261209Cl: 変えると次の Render で PPLL・DDP の資源を作り直す</summary>
+    /// <summary>画像の最大高さ (PPLL・DDPのパラメータ). 261209Cl: 変えると次の Render で PPLL・DDP の資源を作り直す. 261231Cl: 描く範囲のほうが大きければ Render が広げる</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] //260405Cl 追加
     [Category("Rendering properties")]
     //public int MaxHeight { get; set; } = 1440; // 261209Cl 変更前
@@ -951,7 +951,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
 
             passPpll1Index = GL.GetSubroutineIndex(Program, ShaderType.FragmentShader, "passPPLL1"); // (260319Ch) UniformSubroutines には subroutine index を渡す
             passPpll2Index = GL.GetSubroutineIndex(Program, ShaderType.FragmentShader, "passPPLL2"); // (260319Ch) resource index ではなく API 対応の index を使う
-            //passNormalIndex = GL.GetSubroutineIndex(Program, ShaderType.FragmentShader, "passNormal"); // (260319Ch) text overlay 用の通常描画 path // 261230Cl 無効化: 同上
+            passNormalIndex = GL.GetSubroutineIndex(Program, ShaderType.FragmentShader, "passNormal"); // 261231Cl 復活
             passPpllTextIndex = GL.GetSubroutineIndex(Program, ShaderType.FragmentShader, "passLabelOverlay"); // (260319Ch) text pixel ごとに linked-list を再合成する PPLL 専用 path
 
             quad = new Quads(new Vec3d(-1, -1, 1), new Vec3d(1, -1, 1), new Vec3d(1, 1, 1), new Vec3d(-1, 1, 1), new Material(0), DrawingMode.Surfaces);
@@ -1687,6 +1687,14 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
             return;
         }
         _hasRenderedContent = true; // 260529Cl 追加: 実コンテンツ描画に到達 (ARM の swapchain 遅延生成を以後解除)
+        // 261231Cl 追加: 描く範囲が PPLL・DDP の作業用の画面より大きければ、256 画素の単位で広げて作り直す
+        //  (旧は 2560×1440 より大きいウィンドウで、左下の 2560×1440 だけを全体に引き伸ばして表示していた)
+        if (FragShader != FragShaders.ZSORT)
+        {
+            var (needW, needH) = getRenderTargetPixels();
+            if (needW > MaxWidth) MaxWidth = (needW + 255) / 256 * 256;
+            if (needH > MaxHeight) MaxHeight = (needH + 255) / 256 * 256;
+        }
         // 261209Cl 追加 (issue #75): PPLL・DDP の部品の最初の 1 枚 (と大きさの資源を作り直す回) は、印を付けて描く (SwapBuffers の後で消す)
         var crashGuarded = FragShader != FragShaders.ZSORT && (sizedResourcesStale || !crashGuardFirstFrameDone);
         if (crashGuarded)
@@ -1750,14 +1758,35 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
             if (headPointerWidth > 0 && headPointerHeight > 0)
                 GL.TexSubImage2D(TextureTarget.Texture2D, 0, 0, 0, headPointerWidth, headPointerHeight, PixelFormat.RedInteger, PixelType.UnsignedInt, IntPtr.Zero); // (260319Ch) Clear only the active viewport region of the head-pointer texture
 
+            // 261231Cl 追加: 不透明な物体の深さを先に書き、その後ろに隠れて見えない断片を linked list に入れない (fragPPLL.c の early_fragment_tests が効く)。
+            //  旧は全部の断片を入れていたので、原子の多い結晶では MaxNodes・MAX_FRAGMENTS を超え、手前の原子や結合が描かれなかった
+            GLObject.CurrentFragmentRenderPassIndex = passNormalIndex;
+            GLObject.CurrentDepthTestEnabled = true;
+            GL.UniformSubroutines(ShaderType.FragmentShader, 1, ref passNormalIndex);
+            GL.Enable(EnableCap.DepthTest);
+            GL.DepthMask(true);
+            GL.Clear(ClearBufferMask.DepthBufferBit);
+            GL.ColorMask(false, false, false, false);
+            renderObjectsForPpllTextDepthPrepass(opaqueOnly: true);
+            GL.ColorMask(true, true, true, true);
+            GL.DepthFunc(DepthFunction.Lequal); // 不透明な面そのものは残す
+
             //pass1();
             GLObject.CurrentFragmentRenderPassIndex = passPpll1Index; // (260319Ch) scene draw ごとに passPPLL1 を再設定できるよう保持
-            GLObject.CurrentDepthTestEnabled = false; // (260319Ch) linked-list への書き込み本体は depth test 無効
+            //GLObject.CurrentDepthTestEnabled = false; // (260319Ch) linked-list への書き込み本体は depth test 無効 // 261231Cl 変更前
+            GLObject.CurrentDepthTestEnabled = true; // 261231Cl 変更: 上で書いた深さと比べる (深さは書かない)
+            GLObject.CurrentDepthWriteEnabled = false; // 261231Cl 追加
             GL.UniformSubroutines(ShaderType.FragmentShader, 1, ref passPpll1Index);
-            GL.Disable(EnableCap.DepthTest);
+            //GL.Disable(EnableCap.DepthTest); // 261231Cl 変更前
+            GL.Enable(EnableCap.DepthTest); // 261231Cl 変更
             GL.DepthMask(false);
             GL.Clear(ClearBufferMask.ColorBufferBit);
             renderObjects(includeTextObjects: false, includeNonTextObjects: true); // (260319Ch) text は linked-list から外し、後段 overlay で描く
+
+            GLObject.CurrentDepthTestEnabled = false; // 261231Cl 追加 (4 行): この後は深さを使わない
+            GLObject.CurrentDepthWriteEnabled = true;
+            GL.DepthFunc(DepthFunction.Less);
+            GL.Disable(EnableCap.DepthTest);
 
             //pass2();
             GL.MemoryBarrier(
@@ -1955,14 +1984,14 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         return false;
     }
 
-    private void renderObjectsForPpllTextDepthPrepass()
+    private void renderObjectsForPpllTextDepthPrepass(bool opaqueOnly = false) // 261231Cl 変更: opaqueOnly を追加 (完全に不透明な物体だけ)
     {
         foreach (var obj in CollectionsMarshal.AsSpan(glObjects))
         {
             if (!obj.Rendered || obj is TextObject)
                 continue;
 
-            if (obj is Sphere || obj.Material.Color.A >= 0.999f) // (260319Ch) ラベル遮蔽用 prepass では前面の原子球を透明でも必ず深度へ入れる
+            if (opaqueOnly ? obj.Material.Color.A == 1 && obj.UseFixedArgb : obj is Sphere || obj.Material.Color.A >= 0.999f) // (260319Ch) ラベル遮蔽用 prepass では前面の原子球を透明でも必ず深度へ入れる
                 obj.Render(Clip); // (260319Ch) 半透明 sphere が前面にあるときも背面ラベルを隠せるようにする
         }
     }
