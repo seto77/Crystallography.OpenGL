@@ -1571,6 +1571,8 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         if (i < glObjects.Count)
         {
             obj.Generate(getProgramForObject(obj), CacheKey);
+            (glObjects[i] as TextObject)?.ReleaseTexture(); // 261231Cl 追加 (次の行も)
+            (obj as TextObject)?.AcquireTexture();
             glObjects[i] = obj;
         }
     }
