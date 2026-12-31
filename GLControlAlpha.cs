@@ -1529,6 +1529,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     {
         if (Program < 1) return;
         glControl.MakeCurrent();
+        (obj as TextObject)?.AcquireTexture(); // 261231Cl 追加: 一度消した文字をもう一度登録したとき、テクスチャを使用中に戻す
         obj.Generate(getProgramForObject(obj), CacheKey); // (260319Ch) text は専用 program に転送しつつ context key を保持する
         glObjects.Add(obj);
     }
@@ -1544,6 +1545,7 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
         List<GLObject> textObjects = null;
         foreach (var obj in bufferedObjects)
         {
+            (obj as TextObject)?.AcquireTexture(); // 261231Cl 追加
             if (getProgramForObject(obj) == Program)
             {
                 meshObjects.Add(obj);
@@ -1577,8 +1579,13 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
     {
         if (Program < 1) return;
         glControl.MakeCurrent();
-        obj.Dispose();
+        //obj.Dispose(); // 261231Cl 変更前
+        //glObjects.Remove(obj);
+        // 261231Cl 変更: 既定の球・円柱と同じ文字は、GPU のデータを共有している。残りの物が使っている間は消さない (1 個だけ消すと、残りも描けなくなっていた)
         glObjects.Remove(obj);
+        (obj as TextObject)?.ReleaseTexture();
+        if (!glObjects.Exists(o => o.Obj.VAO == obj.Obj.VAO))
+            obj.Dispose();
     }
 
     public void DeleteAllObjects()
@@ -1593,6 +1600,8 @@ public partial class GLControlAlpha : UserControl // 261111Cl 変更: OpenTK の
                 obj.Dispose();
         }
         TextObject.ClearContextCache(CacheKey); // (260319Ch) transparency mode 切替時に text texture cache を必ず作り直す
+        foreach (var obj in glObjects) // 261231Cl 追加: 上の片付けの後で外す。すぐに登録し直されなければ、次に消すときにテクスチャも消える
+            (obj as TextObject)?.ReleaseTexture();
         glObjects.Clear();
     }
 

@@ -1846,13 +1846,42 @@ public class TextObject : GLObject
     public double Popout = 0;
     internal int ContextCacheKey = 0; // (260319Ch) text texture/VAO cache の context 識別子
 
+    // 261231Cl 追加: テクスチャごとの、使っている文字の数。先に新しい文字を作ってから古い物を消す画面や、同じ文字をもう一度登録する画面 (構造ビューアの対称要素の変更) が
+    //  あるので、数が 0 になってもすぐには消さず、次に ClearContextCache が呼ばれたときにも 0 なら消す。context の分からない文字 (ContextCacheKey = 0) は数えない
+    private static readonly Dictionary<(int ContextKey, int TextureNum), int> textureUsers = [];
+    private bool countedAsUser = false;
+
+    /// <summary>261231Cl 追加: テクスチャを使っている数に、この文字を加える (加えてあれば何もしない)</summary>
+    internal void AcquireTexture()
+    {
+        if (countedAsUser || TextureNum == -1 || ContextCacheKey == 0) return;
+        countedAsUser = true;
+        textureUsers[(ContextCacheKey, TextureNum)] = textureUsers.GetValueOrDefault((ContextCacheKey, TextureNum)) + 1;
+    }
+
+    /// <summary>261231Cl 追加: テクスチャを使っている数から、この文字を除く</summary>
+    internal void ReleaseTexture()
+    {
+        if (!countedAsUser) return;
+        countedAsUser = false;
+        textureUsers[(ContextCacheKey, TextureNum)]--;
+    }
+
     internal static void ClearContextCache(int contextKey)
     {
         if (contextKey == 0)
             return;
 
+        // 261231Cl 追加: どの文字も使っていないテクスチャを GPU から消す (辞書から外すだけだったので、描き直すたびに GPU のメモリが増えていた)
+        foreach (var key in textureUsers.Where(e => e.Key.ContextKey == contextKey && e.Value == 0).Select(e => e.Key).ToArray())
+        {
+            GL.DeleteTexture(key.TextureNum);
+            textureUsers.Remove(key);
+        }
+
         var textureKeys = dic.Keys.Where(key => key.ContextKey == contextKey).ToArray(); // (260319Ch) control 切替時に stale text texture を持ち越さない
         // (260319Ch) context sharing 環境では他 control が同じ texture object を参照中の可能性があるため、texture object は削除せず dictionary だけ無効化する
+        // 261231Cl: 使っている文字が残っているテクスチャは、その文字が外れた後の、次の呼び出しで消す
         foreach (var key in textureKeys)
             dic.Remove(key);
 
@@ -1997,6 +2026,7 @@ public class TextObject : GLObject
                 //辞書に登録
                 dic.Add((ContextCacheKey, program, text, fontSize, mat.Argb, whiteEdge), (TextureNum, Vertices));
             }
+            AcquireTexture(); // 261231Cl 追加
         }
 
     }
